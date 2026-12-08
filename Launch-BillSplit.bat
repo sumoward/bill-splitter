@@ -5,8 +5,13 @@ set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
 set "ANDROID_SDK_ROOT=%ANDROID_HOME%"
 set "PATH=%JAVA_HOME%\bin;%ANDROID_HOME%\platform-tools;%ANDROID_HOME%\emulator;%PATH%"
 
-echo Starting Android Studio with BillSplit...
-start "" "%LOCALAPPDATA%\Programs\Android Studio\bin\studio64.exe" "C:\Users\sumow\PycharmProjects\bill-splitter"
+if exist "%LOCALAPPDATA%\Programs\IntelliJ IDEA\bin\idea64.exe" (
+    echo Starting IntelliJ IDEA with BillSplit...
+    start "" "%LOCALAPPDATA%\Programs\IntelliJ IDEA\bin\idea64.exe" "C:\Users\sumow\PycharmProjects\bill-splitter"
+) else (
+    echo Starting Android Studio with BillSplit...
+    start "" "%LOCALAPPDATA%\Programs\Android Studio\bin\studio64.exe" "C:\Users\sumow\PycharmProjects\bill-splitter"
+)
 
 echo Starting Pixel API 35 Emulator...
 start "" "%ANDROID_HOME%\emulator\emulator.exe" -avd BillSplit_Pixel_API35 -gpu auto
@@ -24,4 +29,3 @@ echo Launching BillSplit on the emulator...
 adb shell pm grant com.billsplitter.app android.permission.CAMERA >nul 2>&1
 adb shell am start -n com.billsplitter.app/.MainActivity
 echo Done! BillSplit is running.
-
