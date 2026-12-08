@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -85,7 +87,7 @@ import kotlin.math.roundToInt
  * - Pick from persistent favorites (Me, Brian, Lexi, Denise, etc.)
  * - Tap any item on the bill to assign it to the selected person, or share across the group
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AssignItemsScreen(
     uiState: BillUiState,
@@ -128,15 +130,16 @@ fun AssignItemsScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = "Who's splitting?",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
                             SingleChoiceSegmentedButtonRow {
                                 SegmentedButton(
@@ -145,7 +148,7 @@ fun AssignItemsScreen(
                                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                                     icon = { Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                 ) {
-                                    Text("2 People", style = MaterialTheme.typography.labelMedium)
+                                    Text("2 People", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                 }
                                 SegmentedButton(
                                     selected = uiState.groupMode == GroupMode.MULTI_PERSON,
@@ -153,7 +156,7 @@ fun AssignItemsScreen(
                                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                                     icon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                 ) {
-                                    Text("3+ Group", style = MaterialTheme.typography.labelMedium)
+                                    Text("3+ Group", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -590,6 +593,7 @@ private fun FavoritePersonChip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VisualBillItemRow(
     item: BillItem,
@@ -654,9 +658,9 @@ private fun VisualBillItemRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         assignees.forEach { person ->
                             Surface(
@@ -676,7 +680,8 @@ private fun VisualBillItemRow(
                             Text(
                                 text = "(split ${assignees.size} ways)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
                     }

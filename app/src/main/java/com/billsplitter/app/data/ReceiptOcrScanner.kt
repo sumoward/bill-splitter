@@ -38,15 +38,9 @@ object ReceiptOcrScanner {
     }
 
     suspend fun scanFromUri(context: Context, uri: Uri): ScanResult = withContext(Dispatchers.IO) {
-        val inputImage = InputImage.fromFilePath(context, uri)
-        val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
-        }
-        val visionText = recognizer.process(inputImage).await()
-        val boxes = extractBoxes(visionText)
-        val imageHeight = inputImage.height.toFloat().coerceAtLeast(1f)
-        val parsed = ReceiptParser.parseOcrBoxes(boxes, imageHeight)
-        ScanResult(parsedReceipt = parsed, previewBitmap = bitmap)
+        val bitmap = decodeOrientedBitmapFromUri(context, uri)
+            ?: throw IllegalStateException("Could not decode selected photo.")
+        scanBitmap(bitmap)
     }
 
     suspend fun scanBitmap(bitmap: Bitmap): ScanResult = withContext(Dispatchers.IO) {
@@ -82,15 +76,8 @@ object ReceiptOcrScanner {
         }
         BitmapFactory.decodeFile(file.absolutePath, options)
 
-        // Keep high clarity while preventing OOM on 48MP+ phone cameras
-        val maxDim = 2048
-        var sampleSize = 1
-        while (options.outWidth / sampleSize > maxDim || options.outHeight / sampleSize > maxDim) {
-            sampleSize *= 2
-        }
-
         val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
+            inSampleSize = computeSampleSize(options.outWidth, options.outHeight)
         }
         val raw = BitmapFactory.decodeFile(file.absolutePath, decodeOptions) ?: return null
 
@@ -99,16 +86,65 @@ object ReceiptOcrScanner {
                 .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
-        val rotationDegrees = when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
+        return applyExifOrientation(raw, orientation)
+    }
+
+    private fun decodeOrientedBitmapFromUri(context: Context, uri: Uri): Bitmap? {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        } ?: return null
+
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight)
         }
+        val raw = resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOptions)
+        } ?: return null
 
-        if (rotationDegrees == 0f) return raw
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream)
+                    .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
 
-        val matrix = Matrix().apply { postRotate(rotationDegrees) }
-        return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        return applyExifOrientation(raw, orientation)
+    }
+
+    private fun computeSampleSize(width: Int, height: Int, maxDim: Int = 2048): Int {
+        if (width <= 0 || height <= 0) return 1
+        // Keep high clarity while preventing OOM on 50MP / 200MP Galaxy S24 series cameras
+        var sampleSize = 1
+        while (width / sampleSize > maxDim || height / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+        return sampleSize
+    }
+
+    private fun applyExifOrientation(raw: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return raw
+        }
+        val transformed = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        if (transformed !== raw) {
+            raw.recycle()
+        }
+        return transformed
     }
 }

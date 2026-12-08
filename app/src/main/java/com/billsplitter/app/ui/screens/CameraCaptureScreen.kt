@@ -3,17 +3,20 @@ package com.billsplitter.app.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import java.util.concurrent.TimeUnit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -121,7 +125,7 @@ fun CameraCaptureScreen(
             .background(Color(0xFF0E141B))
     ) {
         if (hasCameraPermission) {
-            // Crisp, full-screen live CameraX preview
+            // Crisp, full-screen live CameraX preview with tap-to-focus (helpful on S24 Ultra 200MP sensor)
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -132,6 +136,17 @@ fun CameraCaptureScreen(
                         )
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        setOnTouchListener { view, event ->
+                            if (event.action == MotionEvent.ACTION_UP) {
+                                val point = meteringPointFactory.createPoint(event.x, event.y)
+                                val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
+                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                    .build()
+                                cameraRef?.cameraControl?.startFocusAndMetering(action)
+                                view.performClick()
+                            }
+                            true
+                        }
                     }
 
                     val providerFuture = ProcessCameraProvider.getInstance(ctx)
@@ -158,8 +173,15 @@ fun CameraCaptureScreen(
             )
 
             DisposableEffect(torchEnabled, cameraRef) {
-                cameraRef?.cameraControl?.enableTorch(torchEnabled)
-                onDispose { }
+                val cam = cameraRef
+                if (cam != null && cam.cameraInfo.hasFlashUnit()) {
+                    cam.cameraControl.enableTorch(torchEnabled)
+                }
+                onDispose {
+                    if (cam != null && cam.cameraInfo.hasFlashUnit()) {
+                        cam.cameraControl.enableTorch(false)
+                    }
+                }
             }
 
             // Minimal crisp corner brackets only — center stays 100% clear & unobstructed
@@ -249,12 +271,17 @@ fun CameraCaptureScreen(
         ) {
             Surface(
                 color = Color(0xAA111827),
-                shape = RoundedCornerShape(24.dp)
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = 8.dp)
             ) {
                 Text(
                     text = "Align bill clearly inside corners",
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }

@@ -13,8 +13,8 @@ if exist "%LOCALAPPDATA%\Programs\IntelliJ IDEA\bin\idea64.exe" (
     start "" "%LOCALAPPDATA%\Programs\Android Studio\bin\studio64.exe" "C:\Users\sumow\PycharmProjects\bill-splitter"
 )
 
-echo Starting Pixel API 35 Emulator...
-start "" "%ANDROID_HOME%\emulator\emulator.exe" -avd BillSplit_Pixel_API35 -gpu auto
+echo Starting Samsung Galaxy S24 Ultra (API 35) Emulator...
+start "" "%ANDROID_HOME%\emulator\emulator.exe" -avd BillSplit_Galaxy_S24_Ultra -gpu auto
 
 echo Waiting for emulator to finish booting...
 adb wait-for-device
