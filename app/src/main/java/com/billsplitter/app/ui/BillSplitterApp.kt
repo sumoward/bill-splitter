@@ -23,10 +23,13 @@ import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -52,15 +55,17 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.billsplitter.app.model.BillItem
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.ui.screens.AssignItemsScreen
+import com.billsplitter.app.ui.screens.BillHistoryDialog
 import com.billsplitter.app.ui.screens.CameraCaptureScreen
+import com.billsplitter.app.ui.screens.SettingsDialog
 import com.billsplitter.app.ui.screens.SplitSummaryScreen
 import kotlinx.coroutines.launch
 
 /**
- * Root app shell with smooth left/right swipe navigation across the 3 prototype stages:
+ * Root app shell with smooth left/right swipe navigation across the 3 stages:
  * 0. Snap Bill (clear full-screen camera + OCR)
- * 1. Tap Items (favorites + visual tap-to-assign bill)
- * 2. Tip & Split (tip slider + service charge detection + what everyone owes)
+ * 1. Assign Items (favorites + visual tap-to-assign bill)
+ * 2. Split (tip slider, tax/discount, payer tracking, payment links, PNG & text share)
  */
 @Composable
 fun BillSplitterApp(
@@ -71,6 +76,8 @@ fun BillSplitterApp(
     val scope = rememberCoroutineScope()
     var showUnassignedGuardDialog by remember { mutableStateOf(false) }
     var allowProceedWithUnassigned by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
 
     fun slideTo(page: Int) {
         scope.launch { pagerState.animateScrollToPage(page) }
@@ -124,38 +131,67 @@ fun BillSplitterApp(
                             color = MaterialTheme.colorScheme.primary
                         )
 
-                        val unassignedCount = uiState.summary.unassignedItems.size
-                        val statusText = when {
-                            uiState.items.isEmpty() -> "Snap or try demo"
-                            unassignedCount == 0 -> "${uiState.items.size} items · All assigned"
-                            else -> "$unassignedCount of ${uiState.items.size} unassigned"
-                        }
-                        val statusBg = when {
-                            uiState.items.isEmpty() -> MaterialTheme.colorScheme.surfaceVariant
-                            unassignedCount == 0 -> MaterialTheme.colorScheme.tertiaryContainer
-                            else -> MaterialTheme.colorScheme.errorContainer
-                        }
-                        val statusFg = when {
-                            uiState.items.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
-                            unassignedCount == 0 -> MaterialTheme.colorScheme.onTertiaryContainer
-                            else -> MaterialTheme.colorScheme.onErrorContainer
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = statusBg,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(enabled = uiState.items.isNotEmpty()) { slideTo(1) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = statusFg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            val unassignedCount = uiState.summary.unassignedItems.size
+                            val statusText = when {
+                                uiState.items.isEmpty() -> "Snap or demo"
+                                unassignedCount == 0 -> "All assigned"
+                                else -> "$unassignedCount unassigned"
+                            }
+                            val statusBg = when {
+                                uiState.items.isEmpty() -> MaterialTheme.colorScheme.surfaceVariant
+                                unassignedCount == 0 -> MaterialTheme.colorScheme.tertiaryContainer
+                                else -> MaterialTheme.colorScheme.errorContainer
+                            }
+                            val statusFg = when {
+                                uiState.items.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
+                                unassignedCount == 0 -> MaterialTheme.colorScheme.onTertiaryContainer
+                                else -> MaterialTheme.colorScheme.onErrorContainer
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = statusBg,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(enabled = uiState.items.isNotEmpty()) { slideTo(1) }
+                            ) {
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = statusFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showHistoryDialog = true },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = "Saved bills history",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showSettingsDialog = true },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Settings, theme, currency & friends",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -227,9 +263,14 @@ fun BillSplitterApp(
                     onShareItemWithEveryone = viewModel::shareItemWithEveryone,
                     onTogglePersonOnItem = viewModel::togglePersonOnItem,
                     onRemovePersonFromItem = viewModel::removePersonFromItem,
+                    onSetItemWeight = viewModel::setItemAssigneeWeight,
+                    onSplitItemByQty = viewModel::splitItemByQuantity,
                     onSaveItem = viewModel::addOrUpdateItem,
                     onDeleteItem = viewModel::deleteItem,
                     onSplitUnassignedEvenly = viewModel::assignAllUnassignedEvenly,
+                    onUndo = viewModel::undoLastChange,
+                    onClearAssignments = viewModel::clearAllAssignments,
+                    onCropPhoto = viewModel::cropCapturedPhoto,
                     onLoadSample = { sample ->
                         viewModel.loadSampleBill(sample) { }
                     },
@@ -240,11 +281,19 @@ fun BillSplitterApp(
                 else -> SplitSummaryScreen(
                     uiState = uiState,
                     onTipPercentChanged = viewModel::setTipPercent,
+                    onTaxCentsChanged = viewModel::setTaxCents,
+                    onDiscountCentsChanged = viewModel::setDiscountCents,
                     onServiceChargeCentsChanged = viewModel::setServiceChargeCents,
                     onTipSplitModeChanged = viewModel::setTipSplitMode,
                     onSplitUnassignedEvenly = viewModel::assignAllUnassignedEvenly,
+                    onSetPayerPerson = viewModel::setPayerPerson,
+                    onTogglePersonPaid = viewModel::togglePersonPaid,
+                    onSaveBillToHistory = viewModel::saveCurrentBillToHistory,
+                    onOpenSettings = { showSettingsDialog = true },
                     onGoToAssign = { slideTo(1) },
-                    buildShareText = viewModel::buildShareableSummaryText
+                    buildShareText = viewModel::buildShareableSummaryText,
+                    buildPersonRequestText = viewModel::buildPersonPaymentRequestText,
+                    buildPaymentUrl = viewModel::buildPaymentUrl
                 )
             }
         }
@@ -254,6 +303,7 @@ fun BillSplitterApp(
         UnassignedItemsGuardDialog(
             unassignedItems = uiState.summary.unassignedItems,
             unassignedSubtotalCents = uiState.summary.unassignedSubtotalCents,
+            currencySymbol = uiState.currencySymbol,
             activePeopleCount = uiState.activePeople.size,
             onDismiss = {
                 showUnassignedGuardDialog = false
@@ -271,12 +321,38 @@ fun BillSplitterApp(
             }
         )
     }
+
+    if (showSettingsDialog) {
+        SettingsDialog(
+            uiState = uiState,
+            onSetThemeMode = viewModel::setThemeMode,
+            onSetCurrencySymbol = viewModel::setCurrencySymbol,
+            onUpdateFavorite = viewModel::updateFavoritePerson,
+            onDeleteFavorite = viewModel::deleteFavoritePerson,
+            onSavePaymentInfo = viewModel::savePaymentInfo,
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showHistoryDialog) {
+        BillHistoryDialog(
+            history = uiState.billHistory,
+            onLoadRecord = { record ->
+                viewModel.loadBillFromHistory(record)
+                showHistoryDialog = false
+                slideTo(1)
+            },
+            onDeleteRecord = viewModel::deleteBillFromHistory,
+            onDismiss = { showHistoryDialog = false }
+        )
+    }
 }
 
 @Composable
 private fun UnassignedItemsGuardDialog(
     unassignedItems: List<BillItem>,
     unassignedSubtotalCents: Int,
+    currencySymbol: String,
     activePeopleCount: Int,
     onDismiss: () -> Unit,
     onSplitEvenlyAndContinue: () -> Unit,
@@ -301,7 +377,7 @@ private fun UnassignedItemsGuardDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "${CurrencyFormat.formatCents(unassignedSubtotalCents)} hasn't been assigned to anyone yet. How would you like to handle it before splitting?",
+                    text = "${CurrencyFormat.formatCents(unassignedSubtotalCents, currencySymbol)} hasn't been assigned to anyone yet. How would you like to handle it before splitting?",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -337,7 +413,7 @@ private fun UnassignedItemsGuardDialog(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = CurrencyFormat.formatCents(item.priceCents),
+                                    text = CurrencyFormat.formatCents(item.priceCents, currencySymbol),
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onErrorContainer
@@ -364,7 +440,7 @@ private fun UnassignedItemsGuardDialog(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            text = "Split Evenly (${activePeopleCount} ways) & Continue",
+                            text = "Split Evenly ($activePeopleCount ways) & Continue",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -415,7 +491,7 @@ private fun StagePill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(5.dp))
@@ -423,7 +499,7 @@ private fun StagePill(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis

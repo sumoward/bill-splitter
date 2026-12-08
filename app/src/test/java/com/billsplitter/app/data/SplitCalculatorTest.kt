@@ -115,4 +115,59 @@ class SplitCalculatorTest {
         assertEquals(2740, summary.totalAssignedOwedCents)
         assertEquals(summary.grandTotalCents, summary.totalAssignedOwedCents + summary.unassignedSubtotalCents)
     }
+
+    @Test
+    fun `splits weighted shared items accurately according to custom share weights`() {
+        val items = listOf(
+            BillItem(
+                name = "Bottle of Pinot",
+                priceCents = 6000,
+                assignedPersonIds = setOf(me.id, brian.id),
+                assigneeWeights = mapOf(me.id to 2, brian.id to 1)
+            )
+        )
+
+        val summary = SplitCalculator.calculate(
+            items = items,
+            activePeople = listOf(me, brian),
+            serviceChargeCents = 0,
+            tipPercent = 0f
+        )
+
+        val byId = summary.personBreakdowns.associateBy { it.person.id }
+        // 2:1 split of $60.00 -> Me $40.00, Brian $20.00
+        assertEquals(4000, byId[me.id]!!.itemsSubtotalCents)
+        assertEquals(2000, byId[brian.id]!!.itemsSubtotalCents)
+        assertEquals(2, byId[me.id]!!.assignedItems.first().weight)
+        assertEquals(3, byId[me.id]!!.assignedItems.first().totalWeight)
+    }
+
+    @Test
+    fun `prorates bill-level discount across diners and computes tip on net subtotal`() {
+        val items = listOf(
+            BillItem(name = "Ribeye", priceCents = 6000, assignedPersonIds = setOf(me.id)),
+            BillItem(name = "Pasta", priceCents = 2000, assignedPersonIds = setOf(brian.id))
+        )
+
+        val summary = SplitCalculator.calculate(
+            items = items,
+            activePeople = listOf(me, brian),
+            discountCents = 2000, // $20 off $80 -> net $60
+            serviceChargeCents = 0,
+            tipPercent = 10f, // 10% of $60 = $6.00 divided evenly ($3 each)
+            tipSplitMode = TipSplitMode.EVEN_ACROSS_EVERYONE
+        )
+
+        assertEquals(2000, summary.discountCents)
+        assertEquals(600, summary.additionalTipCents)
+        assertEquals(6600, summary.grandTotalCents)
+
+        val byId = summary.personBreakdowns.associateBy { it.person.id }
+        // Me gets 75% of discount ($15) -> $45 + $3 tip = $48.00
+        assertEquals(1500, byId[me.id]!!.discountShareCents)
+        assertEquals(4800, byId[me.id]!!.totalOwedCents)
+        // Brian gets 25% of discount ($5) -> $15 + $3 tip = $18.00
+        assertEquals(500, byId[brian.id]!!.discountShareCents)
+        assertEquals(1800, byId[brian.id]!!.totalOwedCents)
+    }
 }

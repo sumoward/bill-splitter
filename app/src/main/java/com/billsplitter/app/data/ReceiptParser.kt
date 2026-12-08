@@ -62,6 +62,17 @@ object ReceiptParser {
         "total"
     )
 
+    private val discountKeywords = listOf(
+        "discount",
+        "coupon",
+        "promo",
+        "happy hour",
+        "voucher",
+        "comped",
+        "% off",
+        " off"
+    )
+
     private val ignoreLineKeywords = listOf(
         "visa",
         "mastercard",
@@ -81,7 +92,6 @@ object ReceiptParser {
         "check #",
         "order #",
         "invoice",
-        "discount",
         "tip line",
         "suggested tip"
     )
@@ -147,15 +157,42 @@ object ReceiptParser {
         var serviceChargeCents: Int? = null
         var serviceChargePercent: Double? = null
         var taxCents: Int? = null
+        var discountCents: Int? = null
         var subtotalCents: Int? = null
         var totalCents: Int? = null
+        var detectedCurrency: String? = null
+        var detectedMerchant: String? = null
 
         lines.forEachIndexed { index, rawLine ->
             val cleanedLine = rawLine.replace(Regex("""\s+"""), " ").trim()
-            val priceMatch = trailingPriceRegex.find(cleanedLine) ?: return@forEachIndexed
+            if (detectedCurrency == null) {
+                detectedCurrency = when {
+                    cleanedLine.contains("£") -> "£"
+                    cleanedLine.contains("€") -> "€"
+                    cleanedLine.contains("¥") -> "¥"
+                    cleanedLine.contains("$") -> "$"
+                    else -> null
+                }
+            }
+
+            val priceMatch = trailingPriceRegex.find(cleanedLine)
+            if (priceMatch == null) {
+                if (detectedMerchant == null && index <= 2 && cleanedLine.length in 3..45 && cleanedLine.any { it.isLetter() }) {
+                    val lower = cleanedLine.lowercase()
+                    if (ignoreLineKeywords.none { lower.contains(it) }) {
+                        detectedMerchant = cleanedLine
+                    }
+                }
+                return@forEachIndexed
+            }
 
             val priceString = priceMatch.groupValues[1].replace(',', '.')
-            val priceCents = ((priceString.toDoubleOrNull() ?: return@forEachIndexed) * 100.0).roundToInt()
+            val rawPriceCents = ((priceString.toDoubleOrNull() ?: return@forEachIndexed) * 100.0).roundToInt()
+            val priceCents = if (cleanedLine.substring(0, priceMatch.range.first).trimEnd().endsWith("-") && rawPriceCents > 0) {
+                -rawPriceCents
+            } else {
+                rawPriceCents
+            }
 
             val labelPart = cleanedLine
                 .substring(0, priceMatch.range.first)
@@ -165,6 +202,14 @@ object ReceiptParser {
             val lowerLabel = labelPart.lowercase()
 
             when {
+                // 0. Detect Discount / Promo / Coupon lines (or negative price lines)
+                priceCents < 0 || discountKeywords.any { lowerLabel.contains(it) } -> {
+                    val absDiscount = abs(priceCents)
+                    if (absDiscount > 0) {
+                        discountCents = (discountCents ?: 0) + absDiscount
+                    }
+                }
+
                 // 1. Detect Service Charge / Gratuity first
                 serviceChargeKeywords.any { lowerLabel.contains(it) } ||
                     (lowerLabel.contains("service") && (lowerLabel.contains("%") || lowerLabel.contains("chg") || lowerLabel.contains("tip"))) -> {
@@ -249,8 +294,11 @@ object ReceiptParser {
             detectedServiceChargeCents = serviceChargeCents,
             detectedServiceChargePercent = serviceChargePercent,
             detectedTaxCents = taxCents,
+            detectedDiscountCents = discountCents,
             detectedSubtotalCents = subtotalCents,
             detectedTotalCents = totalCents,
+            detectedCurrencySymbol = detectedCurrency,
+            detectedMerchantName = detectedMerchant,
             rawText = lines.joinToString("\n")
         )
     }

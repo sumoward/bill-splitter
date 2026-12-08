@@ -5,18 +5,25 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.billsplitter.app.data.BillHistoryStore
 import com.billsplitter.app.data.FavoritesStore
 import com.billsplitter.app.data.ReceiptOcrScanner
 import com.billsplitter.app.data.ReceiptParser
+import com.billsplitter.app.data.SettingsStore
 import com.billsplitter.app.data.SplitCalculator
 import com.billsplitter.app.model.BillItem
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.model.GroupMode
 import com.billsplitter.app.model.ParsedReceipt
+import com.billsplitter.app.model.PaymentInfo
 import com.billsplitter.app.model.Person
+import com.billsplitter.app.model.PersonBreakdown
 import com.billsplitter.app.model.PersonPalette
+import com.billsplitter.app.model.SampleBill
 import com.billsplitter.app.model.SampleReceipts
+import com.billsplitter.app.model.SavedBillRecord
 import com.billsplitter.app.model.SplitSummary
+import com.billsplitter.app.model.ThemeMode
 import com.billsplitter.app.model.TipSplitMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,22 +31,37 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.net.URLEncoder
 import java.util.UUID
+import kotlin.math.abs
 
 data class BillUiState(
+    val currentBillId: String = UUID.randomUUID().toString(),
+    val billTitle: String = "Current Bill",
     val favorites: List<Person> = PersonPalette.defaultFavorites,
     val groupMode: GroupMode = GroupMode.TWO_PERSON,
     val activePersonIds: List<String> = listOf("me", "brian"),
     val selectedPersonId: String = "me",
     val multiTapShareMode: Boolean = false,
     val capturedPhoto: Bitmap? = null,
+    val highlightedItemId: String? = null,
     val items: List<BillItem> = emptyList(),
     val taxCents: Int = 0,
+    val discountCents: Int = 0,
     val serviceChargeCents: Int = 0,
     val serviceChargeDetected: Boolean = false,
     val detectedServiceChargePercent: Double? = null,
+    val detectedReceiptTotalCents: Int? = null,
     val tipPercent: Float = SplitCalculator.DEFAULT_TIP_WITHOUT_SERVICE_CHARGE,
     val tipSplitMode: TipSplitMode = TipSplitMode.EVEN_ACROSS_EVERYONE,
+    val currencySymbol: String = "$",
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val payerPersonId: String = "me",
+    val paidPersonIds: Set<String> = emptySet(),
+    val paymentInfo: PaymentInfo = PaymentInfo(),
+    val billHistory: List<SavedBillRecord> = emptyList(),
+    val canUndo: Boolean = false,
+    val lastUndoLabel: String? = null,
     val isScanning: Boolean = false,
     val scanMessage: String? = null,
     val rawOcrText: String = "",
@@ -50,11 +72,38 @@ data class BillUiState(
 
     val selectedPerson: Person?
         get() = favorites.find { it.id == selectedPersonId } ?: activePeople.firstOrNull()
+
+    val payerPerson: Person?
+        get() = activePeople.find { it.id == payerPersonId } ?: activePeople.firstOrNull()
+
+    /**
+     * Difference between printed receipt total (pre-extra-tip) and parsed items + tax + service - discount.
+     * Null if no printed total was detected or if they match within 1 cent.
+     */
+    val receiptTotalDiscrepancyCents: Int?
+        get() {
+            val printed = detectedReceiptTotalCents ?: return null
+            if (items.isEmpty()) return null
+            val parsedBase = (summary.billItemsSubtotalCents - summary.discountCents).coerceAtLeast(0) +
+                summary.taxCents + summary.serviceChargeCents
+            val diff = printed - parsedBase
+            return if (abs(diff) > 1) diff else null
+        }
 }
+
+private data class ItemsSnapshot(
+    val items: List<BillItem>,
+    val label: String
+)
 
 class BillSplitterViewModel(application: Application) : AndroidViewModel(application) {
 
     private val favoritesStore = FavoritesStore(application)
+    private val settingsStore = SettingsStore(application)
+    private val historyStore = BillHistoryStore(application)
+
+    private val undoStack = ArrayDeque<ItemsSnapshot>()
+
     private val _uiState = MutableStateFlow(initialState())
     val uiState: StateFlow<BillUiState> = _uiState.asStateFlow()
 
@@ -65,9 +114,51 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             favorites = savedFavorites,
             groupMode = GroupMode.TWO_PERSON,
             activePersonIds = initialActive,
-            selectedPersonId = initialActive.firstOrNull() ?: "me"
+            selectedPersonId = initialActive.firstOrNull() ?: "me",
+            payerPersonId = initialActive.firstOrNull() ?: "me",
+            currencySymbol = settingsStore.loadCurrencySymbol(),
+            themeMode = settingsStore.loadThemeMode(),
+            paymentInfo = settingsStore.loadPaymentInfo(),
+            billHistory = historyStore.loadHistory()
         )
         return base.recalculated()
+    }
+
+    private fun pushUndoSnapshot(items: List<BillItem>, label: String) {
+        if (undoStack.size >= MAX_UNDO_STEPS) {
+            undoStack.removeFirst()
+        }
+        undoStack.addLast(ItemsSnapshot(items = items, label = label))
+    }
+
+    private fun clearUndoHistory() {
+        undoStack.clear()
+    }
+
+    fun undoLastChange() {
+        val snapshot = undoStack.removeLastOrNull() ?: return
+        _uiState.update { state ->
+            state.copy(
+                items = snapshot.items,
+                canUndo = undoStack.isNotEmpty(),
+                lastUndoLabel = undoStack.lastOrNull()?.label
+            ).recalculated()
+        }
+    }
+
+    fun clearAllAssignments() {
+        _uiState.update { state ->
+            if (state.items.none { it.assignedPersonIds.isNotEmpty() }) return@update state
+            pushUndoSnapshot(state.items, "Clear assignments")
+            val cleared = state.items.map {
+                it.copy(assignedPersonIds = emptySet(), assigneeWeights = emptyMap())
+            }
+            state.copy(
+                items = cleared,
+                canUndo = true,
+                lastUndoLabel = "Clear assignments"
+            ).recalculated()
+        }
     }
 
     fun scanCapturedFile(file: File, onComplete: () -> Unit) {
@@ -76,7 +167,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             runCatching {
                 ReceiptOcrScanner.scanFromFile(file)
             }.onSuccess { result ->
-                applyParsedReceipt(result.parsedReceipt, result.previewBitmap)
+                applyParsedReceipt(result.parsedReceipt, result.previewBitmap, fallbackTitle = "Scanned Bill")
                 onComplete()
             }.onFailure { err ->
                 _uiState.update {
@@ -95,7 +186,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             runCatching {
                 ReceiptOcrScanner.scanFromUri(getApplication(), uri)
             }.onSuccess { result ->
-                applyParsedReceipt(result.parsedReceipt, result.previewBitmap)
+                applyParsedReceipt(result.parsedReceipt, result.previewBitmap, fallbackTitle = "Imported Bill")
                 onComplete()
             }.onFailure { err ->
                 _uiState.update {
@@ -108,10 +199,36 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun loadSampleBill(sample: com.billsplitter.app.model.SampleBill, onComplete: () -> Unit) {
+    fun cropCapturedPhoto(topFraction: Float, bottomFraction: Float, rescanWithOcr: Boolean) {
+        val currentBitmap = _uiState.value.capturedPhoto ?: return
+        val top = topFraction.coerceIn(0f, 0.85f)
+        val bottom = bottomFraction.coerceIn((top + 0.1f).coerceAtMost(1f), 1f)
+
+        val yStart = (currentBitmap.height * top).toInt().coerceIn(0, currentBitmap.height - 1)
+        val cropHeight = (currentBitmap.height * (bottom - top)).toInt().coerceIn(1, currentBitmap.height - yStart)
+        val cropped = Bitmap.createBitmap(currentBitmap, 0, yStart, currentBitmap.width, cropHeight)
+
+        if (!rescanWithOcr) {
+            _uiState.update { it.copy(capturedPhoto = cropped) }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanning = true, capturedPhoto = cropped) }
+            runCatching {
+                ReceiptOcrScanner.scanBitmap(cropped)
+            }.onSuccess { result ->
+                applyParsedReceipt(result.parsedReceipt, cropped, fallbackTitle = _uiState.value.billTitle)
+            }.onFailure {
+                _uiState.update { it.copy(isScanning = false) }
+            }
+        }
+    }
+
+    fun loadSampleBill(sample: SampleBill, onComplete: () -> Unit) {
         val parsed = ReceiptParser.parseRawText(sample.rawText)
         setGroupMode(sample.suggestedGroupMode)
-        applyParsedReceipt(parsed, previewBitmap = null)
+        applyParsedReceipt(parsed, previewBitmap = null, fallbackTitle = sample.title)
         onComplete()
     }
 
@@ -120,34 +237,75 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         loadSampleBill(sample, onComplete)
     }
 
-    private fun applyParsedReceipt(parsed: ParsedReceipt, previewBitmap: Bitmap?) {
+    private fun applyParsedReceipt(parsed: ParsedReceipt, previewBitmap: Bitmap?, fallbackTitle: String) {
+        clearUndoHistory()
         val serviceCents = parsed.detectedServiceChargeCents ?: 0
+        val discountCents = parsed.detectedDiscountCents ?: 0
         val hasService = serviceCents > 0
         val defaultTip = SplitCalculator.defaultTipPercent(hasService)
+        val symbol = parsed.detectedCurrencySymbol ?: _uiState.value.currencySymbol
+
+        if (parsed.detectedCurrencySymbol != null) {
+            settingsStore.saveCurrencySymbol(symbol)
+        }
 
         val message = when {
             parsed.items.isEmpty() ->
                 "No line items detected automatically — tap + Add Item below to enter items."
+            hasService && discountCents > 0 ->
+                "Found ${parsed.items.size} items, ${CurrencyFormat.formatCents(discountCents, symbol)} discount & ${CurrencyFormat.formatCents(serviceCents, symbol)} service charge."
             hasService ->
-                "Found ${parsed.items.size} items & a ${CurrencyFormat.formatCents(serviceCents)} service charge (extra tip set to 0%)."
+                "Found ${parsed.items.size} items & a ${CurrencyFormat.formatCents(serviceCents, symbol)} service charge (extra tip set to 0%)."
+            discountCents > 0 ->
+                "Found ${parsed.items.size} items & a ${CurrencyFormat.formatCents(discountCents, symbol)} discount (defaulted to 10% tip)."
             else ->
                 "Found ${parsed.items.size} items. No service charge detected — defaulted to 10% tip."
         }
 
         _uiState.update { state ->
             state.copy(
+                currentBillId = UUID.randomUUID().toString(),
+                billTitle = parsed.detectedMerchantName ?: fallbackTitle,
                 capturedPhoto = previewBitmap,
+                highlightedItemId = null,
                 items = parsed.items,
                 taxCents = parsed.detectedTaxCents ?: 0,
+                discountCents = discountCents,
                 serviceChargeCents = serviceCents,
                 serviceChargeDetected = hasService,
                 detectedServiceChargePercent = parsed.detectedServiceChargePercent,
+                detectedReceiptTotalCents = parsed.detectedTotalCents,
                 tipPercent = defaultTip,
+                currencySymbol = symbol,
+                paidPersonIds = emptySet(),
+                canUndo = false,
+                lastUndoLabel = null,
                 isScanning = false,
                 scanMessage = message,
                 rawOcrText = parsed.rawText
             ).recalculated()
         }
+    }
+
+    fun setBillTitle(title: String) {
+        val cleaned = title.trim()
+        if (cleaned.isNotEmpty()) {
+            _uiState.update { it.copy(billTitle = cleaned) }
+        }
+    }
+
+    fun setCurrencySymbol(symbol: String) {
+        settingsStore.saveCurrencySymbol(symbol)
+        _uiState.update { it.copy(currencySymbol = symbol) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        settingsStore.saveThemeMode(mode)
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setHighlightedItem(itemId: String?) {
+        _uiState.update { it.copy(highlightedItemId = itemId) }
     }
 
     fun setGroupMode(mode: GroupMode) {
@@ -168,21 +326,20 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             } else {
                 newActive.firstOrNull() ?: state.selectedPersonId
             }
+            val payer = if (state.payerPersonId in newActive) {
+                state.payerPersonId
+            } else {
+                newActive.firstOrNull() ?: state.payerPersonId
+            }
             state.copy(
                 groupMode = mode,
                 activePersonIds = newActive,
-                selectedPersonId = selected
+                selectedPersonId = selected,
+                payerPersonId = payer
             ).recalculated()
         }
     }
 
-    /**
-     * Tapping a favorite chip:
-     * - If already active in the group: selects them as the current assignment brush.
-     * - If NOT active:
-     *   - In TWO_PERSON mode: swaps the 2nd slot (keeping "Me"/first person) and selects them.
-     *   - In MULTI_PERSON mode: adds them to the active group and selects them.
-     */
     fun onPersonChipTapped(personId: String) {
         _uiState.update { state ->
             if (personId in state.activePersonIds) {
@@ -208,16 +365,26 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             if (state.activePersonIds.size <= 2) return@update state
             val updatedActive = state.activePersonIds.filterNot { it == personId }
             val updatedItems = state.items.map { item ->
-                item.copy(assignedPersonIds = item.assignedPersonIds - personId)
+                item.copy(
+                    assignedPersonIds = item.assignedPersonIds - personId,
+                    assigneeWeights = item.assigneeWeights - personId
+                )
             }
             val newSelected = if (state.selectedPersonId == personId) {
                 updatedActive.firstOrNull() ?: "me"
             } else {
                 state.selectedPersonId
             }
+            val newPayer = if (state.payerPersonId == personId) {
+                updatedActive.firstOrNull() ?: "me"
+            } else {
+                state.payerPersonId
+            }
             state.copy(
                 activePersonIds = updatedActive,
                 selectedPersonId = newSelected,
+                payerPersonId = newPayer,
+                paidPersonIds = state.paidPersonIds - personId,
                 items = updatedItems
             ).recalculated()
         }
@@ -251,21 +418,56 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun toggleMultiTapShareMode() {
-        _uiState.update { it.copy(multiTapShareMode = !it.multiTapShareMode) }
+    fun updateFavoritePerson(personId: String, newName: String, newColorHex: Long) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        _uiState.update { state ->
+            val updated = state.favorites.map { p ->
+                if (p.id == personId) p.copy(name = trimmed, colorHex = newColorHex) else p
+            }
+            favoritesStore.saveFavorites(updated)
+            state.copy(favorites = updated).recalculated()
+        }
+    }
+
+    fun deleteFavoritePerson(personId: String) {
+        if (personId == "me") return
+        _uiState.update { state ->
+            if (state.favorites.size <= 2) return@update state
+            val updatedFavorites = state.favorites.filterNot { it.id == personId }
+            favoritesStore.saveFavorites(updatedFavorites)
+
+            var updatedActive = state.activePersonIds.filterNot { it == personId }
+            if (updatedActive.size < 2) {
+                updatedActive = updatedFavorites.take(2).map { it.id }
+            }
+            val updatedItems = state.items.map { item ->
+                item.copy(
+                    assignedPersonIds = item.assignedPersonIds - personId,
+                    assigneeWeights = item.assigneeWeights - personId
+                )
+            }
+            val nextSelected = if (state.selectedPersonId in updatedActive) state.selectedPersonId else updatedActive.first()
+            val nextPayer = if (state.payerPersonId in updatedActive) state.payerPersonId else updatedActive.first()
+
+            state.copy(
+                favorites = updatedFavorites,
+                activePersonIds = updatedActive,
+                selectedPersonId = nextSelected,
+                payerPersonId = nextPayer,
+                paidPersonIds = state.paidPersonIds - personId,
+                items = updatedItems
+            ).recalculated()
+        }
     }
 
     fun setMultiTapShareMode(enabled: Boolean) {
         _uiState.update { it.copy(multiTapShareMode = enabled) }
     }
 
-    /**
-     * Tapping an item on the visual bill:
-     * - Standard mode: 1 tap assigns the item exclusively to the selected person (or unassigns if already theirs).
-     * - Multi-share mode: toggles the selected person in/out so multiple people share the item.
-     */
     fun onItemTapped(itemId: String) {
         _uiState.update { state ->
+            pushUndoSnapshot(state.items, "Tap item")
             val selectedId = state.selectedPersonId
             val updatedItems = state.items.map { item ->
                 if (item.id != itemId) return@map item
@@ -282,26 +484,39 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                         setOf(selectedId)
                     }
                 }
-                item.copy(assignedPersonIds = nextAssignees)
+                val nextWeights = item.assigneeWeights.filterKeys { it in nextAssignees }
+                item.copy(assignedPersonIds = nextAssignees, assigneeWeights = nextWeights)
             }
-            state.copy(items = updatedItems).recalculated()
+            state.copy(
+                items = updatedItems,
+                highlightedItemId = itemId,
+                canUndo = true,
+                lastUndoLabel = "Tap item"
+            ).recalculated()
         }
     }
 
     fun shareItemWithEveryone(itemId: String) {
         _uiState.update { state ->
+            pushUndoSnapshot(state.items, "Share all")
             val allActive = state.activePersonIds.toSet()
             val updatedItems = state.items.map { item ->
                 if (item.id != itemId) return@map item
                 val next = if (item.assignedPersonIds == allActive) emptySet() else allActive
-                item.copy(assignedPersonIds = next)
+                item.copy(assignedPersonIds = next, assigneeWeights = emptyMap())
             }
-            state.copy(items = updatedItems).recalculated()
+            state.copy(
+                items = updatedItems,
+                highlightedItemId = itemId,
+                canUndo = true,
+                lastUndoLabel = "Share all"
+            ).recalculated()
         }
     }
 
     fun togglePersonOnItem(itemId: String, personId: String) {
         _uiState.update { state ->
+            pushUndoSnapshot(state.items, "Edit split")
             val updatedItems = state.items.map { item ->
                 if (item.id != itemId) return@map item
                 val next = if (personId in item.assignedPersonIds) {
@@ -309,53 +524,152 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                 } else {
                     item.assignedPersonIds + personId
                 }
-                item.copy(assignedPersonIds = next)
+                val nextWeights = item.assigneeWeights.filterKeys { it in next }
+                item.copy(assignedPersonIds = next, assigneeWeights = nextWeights)
             }
-            state.copy(items = updatedItems).recalculated()
+            state.copy(
+                items = updatedItems,
+                canUndo = true,
+                lastUndoLabel = "Edit split"
+            ).recalculated()
         }
     }
 
     fun removePersonFromItem(itemId: String, personId: String) {
         _uiState.update { state ->
+            val target = state.items.find { it.id == itemId } ?: return@update state
+            if (personId !in target.assignedPersonIds) return@update state
+            pushUndoSnapshot(state.items, "Remove assignee")
             val updatedItems = state.items.map { item ->
-                if (item.id != itemId || personId !in item.assignedPersonIds) return@map item
-                item.copy(assignedPersonIds = item.assignedPersonIds - personId)
+                if (item.id != itemId) return@map item
+                item.copy(
+                    assignedPersonIds = item.assignedPersonIds - personId,
+                    assigneeWeights = item.assigneeWeights - personId
+                )
             }
-            state.copy(items = updatedItems).recalculated()
+            state.copy(
+                items = updatedItems,
+                canUndo = true,
+                lastUndoLabel = "Remove assignee"
+            ).recalculated()
         }
     }
 
-    fun addOrUpdateItem(existingId: String?, name: String, priceCents: Int) {
+    fun setItemAssigneeWeight(itemId: String, personId: String, weight: Int) {
+        val safeWeight = weight.coerceIn(1, 10)
+        _uiState.update { state ->
+            pushUndoSnapshot(state.items, "Adjust weight")
+            val updatedItems = state.items.map { item ->
+                if (item.id != itemId) return@map item
+                val nextAssignees = item.assignedPersonIds + personId
+                val nextWeights = item.assigneeWeights + (personId to safeWeight)
+                item.copy(assignedPersonIds = nextAssignees, assigneeWeights = nextWeights)
+            }
+            state.copy(
+                items = updatedItems,
+                canUndo = true,
+                lastUndoLabel = "Adjust weight"
+            ).recalculated()
+        }
+    }
+
+    /**
+     * Splits a multi-quantity item (e.g. "3x Craft IPA" $24.00) into N separate 1x items ($8.00 each)
+     * with penny-exact distribution so individual drinks/plates can be assigned cleanly.
+     */
+    fun splitItemByQuantity(itemId: String) {
+        _uiState.update { state ->
+            val targetIndex = state.items.indexOfFirst { it.id == itemId }
+            if (targetIndex < 0) return@update state
+            val target = state.items[targetIndex]
+            if (target.quantity <= 1) return@update state
+
+            pushUndoSnapshot(state.items, "Split ${target.quantity}x ${target.name}")
+            val unitPrices = SplitCalculator.splitEvenlyCents(target.priceCents, target.quantity)
+            val expanded = unitPrices.mapIndexed { idx, unitPrice ->
+                BillItem(
+                    name = "${target.name} #${idx + 1}",
+                    priceCents = unitPrice,
+                    quantity = 1,
+                    assignedPersonIds = emptySet(),
+                    rawLine = target.rawLine,
+                    normalizedTop = target.normalizedTop,
+                    normalizedBottom = target.normalizedBottom
+                )
+            }
+            val updated = buildList {
+                addAll(state.items.subList(0, targetIndex))
+                addAll(expanded)
+                addAll(state.items.subList(targetIndex + 1, state.items.size))
+            }
+            state.copy(
+                items = updated,
+                canUndo = true,
+                lastUndoLabel = "Split ${target.quantity}x ${target.name}"
+            ).recalculated()
+        }
+    }
+
+    fun addOrUpdateItem(existingId: String?, name: String, priceCents: Int, quantity: Int = 1) {
         val cleanName = name.trim()
         if (cleanName.isEmpty() || priceCents <= 0) return
+        val safeQty = quantity.coerceIn(1, 20)
 
         _uiState.update { state ->
+            pushUndoSnapshot(state.items, if (existingId == null) "Add item" else "Edit item")
             val updatedItems = if (existingId == null) {
-                state.items + BillItem(name = cleanName, priceCents = priceCents)
+                state.items + BillItem(name = cleanName, priceCents = priceCents, quantity = safeQty)
             } else {
                 state.items.map { item ->
-                    if (item.id == existingId) item.copy(name = cleanName, priceCents = priceCents)
+                    if (item.id == existingId) item.copy(name = cleanName, priceCents = priceCents, quantity = safeQty)
                     else item
                 }
             }
-            state.copy(items = updatedItems).recalculated()
+            state.copy(
+                items = updatedItems,
+                canUndo = true,
+                lastUndoLabel = if (existingId == null) "Add item" else "Edit item"
+            ).recalculated()
         }
     }
 
     fun deleteItem(itemId: String) {
         _uiState.update { state ->
-            state.copy(items = state.items.filterNot { it.id == itemId }).recalculated()
+            pushUndoSnapshot(state.items, "Delete item")
+            state.copy(
+                items = state.items.filterNot { it.id == itemId },
+                canUndo = true,
+                lastUndoLabel = "Delete item"
+            ).recalculated()
         }
     }
 
     fun assignAllUnassignedEvenly() {
         _uiState.update { state ->
+            if (state.summary.unassignedItems.isEmpty()) return@update state
+            pushUndoSnapshot(state.items, "Split rest evenly")
             val allActive = state.activePersonIds.toSet()
             val updatedItems = state.items.map { item ->
-                if (item.assignedPersonIds.isEmpty()) item.copy(assignedPersonIds = allActive)
+                if (item.assignedPersonIds.isEmpty()) item.copy(assignedPersonIds = allActive, assigneeWeights = emptyMap())
                 else item
             }
-            state.copy(items = updatedItems).recalculated()
+            state.copy(
+                items = updatedItems,
+                canUndo = true,
+                lastUndoLabel = "Split rest evenly"
+            ).recalculated()
+        }
+    }
+
+    fun setTaxCents(cents: Int) {
+        _uiState.update { state ->
+            state.copy(taxCents = cents.coerceAtLeast(0)).recalculated()
+        }
+    }
+
+    fun setDiscountCents(cents: Int) {
+        _uiState.update { state ->
+            state.copy(discountCents = cents.coerceAtLeast(0)).recalculated()
         }
     }
 
@@ -389,43 +703,218 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun setPayerPerson(personId: String) {
+        _uiState.update { state ->
+            state.copy(payerPersonId = personId)
+        }
+    }
+
+    fun togglePersonPaid(personId: String) {
+        _uiState.update { state ->
+            val next = if (personId in state.paidPersonIds) {
+                state.paidPersonIds - personId
+            } else {
+                state.paidPersonIds + personId
+            }
+            state.copy(paidPersonIds = next)
+        }
+    }
+
+    fun savePaymentInfo(info: PaymentInfo) {
+        settingsStore.savePaymentInfo(info)
+        _uiState.update { it.copy(paymentInfo = settingsStore.loadPaymentInfo()) }
+    }
+
+    fun saveCurrentBillToHistory(): Boolean {
+        val state = _uiState.value
+        if (state.items.isEmpty()) return false
+        val record = SavedBillRecord(
+            id = state.currentBillId,
+            title = state.billTitle.ifBlank { "Saved Bill" },
+            savedAtMillis = System.currentTimeMillis(),
+            currencySymbol = state.currencySymbol,
+            grandTotalCents = state.summary.grandTotalCents,
+            items = state.items,
+            activePeople = state.activePeople,
+            taxCents = state.taxCents,
+            discountCents = state.discountCents,
+            serviceChargeCents = state.serviceChargeCents,
+            tipPercent = state.tipPercent,
+            tipSplitMode = state.tipSplitMode,
+            payerPersonId = state.payerPersonId,
+            paidPersonIds = state.paidPersonIds
+        )
+        val updated = historyStore.saveRecord(record)
+        _uiState.update { it.copy(billHistory = updated) }
+        return true
+    }
+
+    fun loadBillFromHistory(record: SavedBillRecord) {
+        clearUndoHistory()
+        _uiState.update { state ->
+            val mergedFavorites = buildList {
+                addAll(state.favorites)
+                record.activePeople.forEach { savedPerson ->
+                    if (none { it.id == savedPerson.id }) add(savedPerson)
+                }
+            }
+            val activeIds = record.activePeople.map { it.id }.ifEmpty { state.activePersonIds }
+            val mode = if (activeIds.size > 2) GroupMode.MULTI_PERSON else GroupMode.TWO_PERSON
+            state.copy(
+                currentBillId = record.id,
+                billTitle = record.title,
+                favorites = mergedFavorites,
+                groupMode = mode,
+                activePersonIds = activeIds,
+                selectedPersonId = activeIds.firstOrNull() ?: "me",
+                capturedPhoto = null,
+                highlightedItemId = null,
+                items = record.items,
+                taxCents = record.taxCents,
+                discountCents = record.discountCents,
+                serviceChargeCents = record.serviceChargeCents,
+                serviceChargeDetected = record.serviceChargeCents > 0,
+                detectedReceiptTotalCents = null,
+                tipPercent = record.tipPercent,
+                tipSplitMode = record.tipSplitMode,
+                currencySymbol = record.currencySymbol,
+                payerPersonId = record.payerPersonId,
+                paidPersonIds = record.paidPersonIds,
+                canUndo = false,
+                lastUndoLabel = null,
+                scanMessage = "Loaded \"${record.title}\" from history."
+            ).recalculated()
+        }
+    }
+
+    fun deleteBillFromHistory(recordId: String) {
+        val updated = historyStore.deleteRecord(recordId)
+        _uiState.update { it.copy(billHistory = updated) }
+    }
+
+    fun buildPersonPaymentRequestText(breakdown: PersonBreakdown): String {
+        val state = _uiState.value
+        val sym = state.currencySymbol
+        val payer = state.payerPerson?.name ?: "Me"
+        val amountFormatted = CurrencyFormat.formatCents(breakdown.totalOwedCents, sym)
+        val info = state.paymentInfo
+
+        return buildString {
+            appendLine("Hi ${breakdown.person.name}! Your share for ${state.billTitle} is $amountFormatted (paid by $payer).")
+            if (breakdown.assignedItems.isNotEmpty()) {
+                val itemsList = breakdown.assignedItems.joinToString(", ") { share ->
+                    when {
+                        share.weight != 1 || share.totalWeight != share.splitCount ->
+                            "${share.item.name} (${share.weight}/${share.totalWeight})"
+                        share.splitCount > 1 -> "${share.item.name} (1/${share.splitCount})"
+                        else -> share.item.name
+                    }
+                }
+                appendLine("Items: $itemsList")
+            }
+            val amountDecimal = "%.2f".format(breakdown.totalOwedCents / 100.0)
+            val noteEncoded = URLEncoder.encode(state.billTitle, "UTF-8")
+            if (info.venmoHandle.isNotBlank()) {
+                appendLine("Venmo: https://venmo.com/${info.venmoHandle}?txn=pay&amount=$amountDecimal&note=$noteEncoded")
+            }
+            if (info.paypalHandle.isNotBlank()) {
+                appendLine("PayPal: https://paypal.me/${info.paypalHandle}/$amountDecimal")
+            }
+            if (info.cashAppHandle.isNotBlank()) {
+                appendLine("Cash App: https://cash.app/\$${info.cashAppHandle}/$amountDecimal")
+            }
+            if (info.bankNote.isNotBlank()) {
+                appendLine("Pay details: ${info.bankNote}")
+            }
+        }.trim()
+    }
+
+    fun buildPaymentUrl(provider: String, breakdown: PersonBreakdown): String? {
+        val info = _uiState.value.paymentInfo
+        val amountDecimal = "%.2f".format(breakdown.totalOwedCents / 100.0)
+        val noteEncoded = URLEncoder.encode(_uiState.value.billTitle, "UTF-8")
+        return when (provider) {
+            "venmo" -> info.venmoHandle.takeIf { it.isNotBlank() }?.let {
+                "https://venmo.com/$it?txn=pay&amount=$amountDecimal&note=$noteEncoded"
+            }
+            "paypal" -> info.paypalHandle.takeIf { it.isNotBlank() }?.let {
+                "https://paypal.me/$it/$amountDecimal"
+            }
+            "cashapp" -> info.cashAppHandle.takeIf { it.isNotBlank() }?.let {
+                "https://cash.app/\$$it/$amountDecimal"
+            }
+            else -> null
+        }
+    }
+
     fun buildShareableSummaryText(): String {
         val state = _uiState.value
         val summary = state.summary
+        val sym = state.currencySymbol
+        val payer = state.payerPerson?.name
         return buildString {
-            appendLine("BillSplit Summary")
+            appendLine("BillSplit — ${state.billTitle}")
+            if (!payer.isNullOrBlank()) {
+                appendLine("Paid by: $payer")
+            }
             appendLine("-------------------------")
             for (personRow in summary.personBreakdowns) {
-                appendLine("${personRow.person.name}: ${CurrencyFormat.formatCents(personRow.totalOwedCents)}")
+                val paidTag = when {
+                    personRow.person.id == state.payerPersonId -> " (Payer)"
+                    personRow.person.id in state.paidPersonIds -> " [Paid ✓]"
+                    else -> ""
+                }
+                appendLine("${personRow.person.name}: ${CurrencyFormat.formatCents(personRow.totalOwedCents, sym)}$paidTag")
                 if (personRow.assignedItems.isNotEmpty()) {
                     val itemNames = personRow.assignedItems.joinToString(", ") { share ->
-                        if (share.splitCount > 1) "${share.item.name} (1/${share.splitCount})" else share.item.name
+                        when {
+                            share.weight != 1 || share.totalWeight != share.splitCount ->
+                                "${share.item.name} (${share.weight}/${share.totalWeight})"
+                            share.splitCount > 1 -> "${share.item.name} (1/${share.splitCount})"
+                            else -> share.item.name
+                        }
                     }
                     appendLine("  Items: $itemNames")
                 }
+                if (personRow.discountShareCents > 0) {
+                    appendLine("  Discount: -${CurrencyFormat.formatCents(personRow.discountShareCents, sym)}")
+                }
+                if (personRow.taxShareCents > 0) {
+                    appendLine("  Tax: ${CurrencyFormat.formatCents(personRow.taxShareCents, sym)}")
+                }
                 if (personRow.serviceChargeShareCents > 0) {
-                    appendLine("  Service charge share: ${CurrencyFormat.formatCents(personRow.serviceChargeShareCents)}")
+                    appendLine("  Service charge: ${CurrencyFormat.formatCents(personRow.serviceChargeShareCents, sym)}")
                 }
                 if (personRow.tipShareCents > 0) {
-                    appendLine("  Tip share: ${CurrencyFormat.formatCents(personRow.tipShareCents)}")
+                    appendLine("  Tip: ${CurrencyFormat.formatCents(personRow.tipShareCents, sym)}")
                 }
             }
             appendLine("-------------------------")
             if (summary.unassignedItems.isNotEmpty()) {
                 val names = summary.unassignedItems.joinToString(", ") { it.name }
                 appendLine(
-                    "Unassigned (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)}): $names"
+                    "Unassigned (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents, sym)}): $names"
                 )
                 appendLine(
-                    "Assigned Total: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents)} / Full Bill: ${CurrencyFormat.formatCents(summary.grandTotalCents)}"
+                    "Assigned Total: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents, sym)} / Full Bill: ${CurrencyFormat.formatCents(summary.grandTotalCents, sym)}"
                 )
             } else {
-                appendLine("Grand Total: ${CurrencyFormat.formatCents(summary.grandTotalCents)}")
+                appendLine("Grand Total: ${CurrencyFormat.formatCents(summary.grandTotalCents, sym)}")
+            }
+            if (summary.discountCents > 0) {
+                appendLine("(Includes -${CurrencyFormat.formatCents(summary.discountCents, sym)} discount)")
             }
             if (summary.serviceChargeCents > 0) {
-                appendLine("(Includes ${CurrencyFormat.formatCents(summary.serviceChargeCents)} service charge)")
+                appendLine("(Includes ${CurrencyFormat.formatCents(summary.serviceChargeCents, sym)} service charge)")
             } else if (summary.additionalTipCents > 0) {
-                appendLine("(Includes ${summary.tipPercent.toInt()}% tip: ${CurrencyFormat.formatCents(summary.additionalTipCents)})")
+                appendLine("(Includes ${summary.tipPercent.toInt()}% tip: ${CurrencyFormat.formatCents(summary.additionalTipCents, sym)})")
+            }
+            if (state.paymentInfo.hasAny) {
+                appendLine("-------------------------")
+                if (state.paymentInfo.venmoHandle.isNotBlank()) appendLine("Venmo: @${state.paymentInfo.venmoHandle}")
+                if (state.paymentInfo.paypalHandle.isNotBlank()) appendLine("PayPal: paypal.me/${state.paymentInfo.paypalHandle}")
+                if (state.paymentInfo.cashAppHandle.isNotBlank()) appendLine("Cash App: \$${state.paymentInfo.cashAppHandle}")
+                if (state.paymentInfo.bankNote.isNotBlank()) appendLine("Pay info: ${state.paymentInfo.bankNote}")
             }
         }
     }
@@ -435,10 +924,15 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             items = items,
             activePeople = activePeople,
             taxCents = taxCents,
+            discountCents = discountCents,
             serviceChargeCents = serviceChargeCents,
             tipPercent = tipPercent,
             tipSplitMode = tipSplitMode
         )
         return copy(summary = computed)
+    }
+
+    companion object {
+        private const val MAX_UNDO_STEPS = 20
     }
 }

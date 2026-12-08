@@ -4,8 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,16 +23,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,41 +70,67 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.billsplitter.app.data.SummaryImageRenderer
 import com.billsplitter.app.model.CurrencyFormat
+import com.billsplitter.app.model.PaymentInfo
 import com.billsplitter.app.model.PersonBreakdown
 import com.billsplitter.app.model.TipSplitMode
 import com.billsplitter.app.ui.BillUiState
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Tip slider, service-charge detection banner, explicit unassigned-item resolution,
- * and clean per-person breakdown of what everyone owes.
+ * Tip slider, editable tax/discount/service charge, "Who Paid?" tracker,
+ * one-tap payment requests, saved bill history, and branded PNG + text sharing.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SplitSummaryScreen(
     uiState: BillUiState,
     onTipPercentChanged: (Float) -> Unit,
+    onTaxCentsChanged: (Int) -> Unit,
+    onDiscountCentsChanged: (Int) -> Unit,
     onServiceChargeCentsChanged: (Int) -> Unit,
     onTipSplitModeChanged: (TipSplitMode) -> Unit,
     onSplitUnassignedEvenly: () -> Unit,
+    onSetPayerPerson: (String) -> Unit,
+    onTogglePersonPaid: (String) -> Unit,
+    onSaveBillToHistory: () -> Boolean,
+    onOpenSettings: () -> Unit,
     onGoToAssign: () -> Unit,
-    buildShareText: () -> String
+    buildShareText: () -> String,
+    buildPersonRequestText: (PersonBreakdown) -> String,
+    buildPaymentUrl: (provider: String, breakdown: PersonBreakdown) -> String?
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val sym = uiState.currencySymbol
+
     var showServiceChargeDialog by remember { mutableStateOf(false) }
+    var showTaxDialog by remember { mutableStateOf(false) }
+    var showDiscountDialog by remember { mutableStateOf(false) }
+    var requestBreakdown by remember { mutableStateOf<PersonBreakdown?>(null) }
     var copiedFeedback by remember { mutableStateOf(false) }
+    var savedFeedback by remember { mutableStateOf(false) }
 
     LaunchedEffect(copiedFeedback) {
         if (copiedFeedback) {
             delay(1800)
             copiedFeedback = false
+        }
+    }
+    LaunchedEffect(savedFeedback) {
+        if (savedFeedback) {
+            delay(2000)
+            savedFeedback = false
         }
     }
 
@@ -109,7 +143,7 @@ fun SplitSummaryScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Explicit Unassigned Items Resolution Card (zero silent shortfall)
+        // 1. Explicit Unassigned Items Resolution Card (safety net if user bypassed guard)
         if (summary.unassignedItems.isNotEmpty()) {
             item {
                 Surface(
@@ -134,9 +168,9 @@ fun SplitSummaryScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (allUnassigned) {
-                                        "No items assigned yet (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)})"
+                                        "No items assigned yet (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents, sym)})"
                                     } else {
-                                        "${summary.unassignedItems.size} unassigned item${if (summary.unassignedItems.size == 1) "" else "s"} (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)})"
+                                        "${summary.unassignedItems.size} unassigned item${if (summary.unassignedItems.size == 1) "" else "s"} (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents, sym)})"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
@@ -150,7 +184,6 @@ fun SplitSummaryScreen(
                             }
                         }
 
-                        // List up to 4 unassigned items directly so nothing gets overlooked
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             summary.unassignedItems.take(4).forEach { unassigned ->
                                 Row(
@@ -163,12 +196,10 @@ fun SplitSummaryScreen(
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 8.dp)
+                                        modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = CurrencyFormat.formatCents(unassigned.priceCents),
+                                        text = CurrencyFormat.formatCents(unassigned.priceCents, sym),
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onErrorContainer
@@ -177,7 +208,7 @@ fun SplitSummaryScreen(
                             }
                             if (summary.unassignedItems.size > 4) {
                                 Text(
-                                    text = "+ ${summary.unassignedItems.size - 4} more item(s)",
+                                    text = "+ ${summary.unassignedItems.size - 4} more unassigned",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
                                 )
@@ -189,31 +220,23 @@ fun SplitSummaryScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
-                                onClick = onSplitUnassignedEvenly,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSplitUnassignedEvenly()
+                                },
+                                modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                             ) {
-                                Text(
-                                    text = if (allUnassigned) {
-                                        "Split Bill Evenly (${uiState.activePeople.size})"
-                                    } else {
-                                        "Split Evenly (${uiState.activePeople.size})"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Text("Split Evenly", maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = onGoToAssign,
-                                shape = RoundedCornerShape(12.dp)
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                             ) {
-                                Text(
-                                    text = "Assign",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Text("Assign Items", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -221,7 +244,38 @@ fun SplitSummaryScreen(
             }
         }
 
-        // 2. Smart Tip & Service Charge Card with Left/Right Slider
+        // Receipt total mismatch alert (if printed total != items + tax + service - discount)
+        val discrepancy = uiState.receiptTotalDiscrepancyCents
+        if (discrepancy != null && uiState.detectedReceiptTotalCents != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Printed receipt total (${CurrencyFormat.formatCents(uiState.detectedReceiptTotalCents, sym)}) differs by ${CurrencyFormat.formatCents(abs(discrepancy), sym)}. Edit Tax or Discount below to reconcile.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Charges (Tax, Discount, Service Charge) & Tip Slider Card
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -234,14 +288,45 @@ fun SplitSummaryScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Service charge status badge
+                    // Quick editable Tax & Discount chips
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ChargeActionChip(
+                            label = if (uiState.taxCents > 0) {
+                                "Tax ${CurrencyFormat.formatCents(uiState.taxCents, sym)}"
+                            } else {
+                                "+ Add Tax"
+                            },
+                            active = uiState.taxCents > 0,
+                            activeBg = MaterialTheme.colorScheme.secondaryContainer,
+                            activeFg = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                            onClick = { showTaxDialog = true }
+                        )
+                        ChargeActionChip(
+                            label = if (uiState.discountCents > 0) {
+                                "Discount -${CurrencyFormat.formatCents(uiState.discountCents, sym)}"
+                            } else {
+                                "+ Discount"
+                            },
+                            active = uiState.discountCents > 0,
+                            activeBg = MaterialTheme.colorScheme.tertiaryContainer,
+                            activeFg = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.weight(1f),
+                            onClick = { showDiscountDialog = true }
+                        )
+                    }
+
+                    // Service charge status row
                     val hasService = uiState.serviceChargeCents > 0
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (hasService) {
                             MaterialTheme.colorScheme.tertiaryContainer
                         } else {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            MaterialTheme.colorScheme.surfaceVariant
                         }
                     ) {
                         Row(
@@ -265,7 +350,7 @@ fun SplitSummaryScreen(
                                 Column {
                                     Text(
                                         text = if (hasService) {
-                                            "Service Charge on Bill: ${CurrencyFormat.formatCents(uiState.serviceChargeCents)}"
+                                            "Service Charge: ${CurrencyFormat.formatCents(uiState.serviceChargeCents, sym)}"
                                         } else {
                                             "No Service Charge on Bill"
                                         },
@@ -291,7 +376,7 @@ fun SplitSummaryScreen(
                         }
                     }
 
-                    // Left / Right Tip Slider
+                    // Tip Slider
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -303,7 +388,7 @@ fun SplitSummaryScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${formatTipPercent(uiState.tipPercent)}%  (${CurrencyFormat.formatCents(summary.additionalTipCents)})",
+                            text = "${formatTipPercent(uiState.tipPercent)}%  (${CurrencyFormat.formatCents(summary.additionalTipCents, sym)})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -313,7 +398,6 @@ fun SplitSummaryScreen(
                     Slider(
                         value = uiState.tipPercent,
                         onValueChange = { raw ->
-                            // Snap smoothly to 0.5% steps
                             val snapped = (raw * 2f).roundToInt() / 2f
                             onTipPercentChanged(snapped)
                         },
@@ -331,8 +415,11 @@ fun SplitSummaryScreen(
                     ) {
                         tipPresets.forEach { preset ->
                             FilterChip(
-                                selected = kotlin.math.abs(uiState.tipPercent - preset) < 0.1f,
-                                onClick = { onTipPercentChanged(preset) },
+                                selected = abs(uiState.tipPercent - preset) < 0.1f,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTipPercentChanged(preset)
+                                },
                                 label = {
                                     Text(
                                         text = "${formatTipPercent(preset)}%",
@@ -343,7 +430,6 @@ fun SplitSummaryScreen(
                         }
                     }
 
-                    // Tip division mode (Default: Even across everyone)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "Divide tip & service charge",
@@ -371,7 +457,65 @@ fun SplitSummaryScreen(
             }
         }
 
-        // 3. Per-Person Totals Header with honest reconciliation
+        // 3. "Who Paid?" Selector Card
+        if (uiState.activePeople.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Payments,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Who paid the bill?",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(uiState.activePeople, key = { it.id }) { person ->
+                                val isPayer = person.id == uiState.payerPersonId
+                                FilterChip(
+                                    selected = isPayer,
+                                    onClick = { onSetPayerPerson(person.id) },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(person.colorHex))
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (isPayer) "${person.name} (Paid)" else person.name,
+                                            fontWeight = if (isPayer) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Per-Person Totals Header with honest reconciliation
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
@@ -386,9 +530,9 @@ fun SplitSummaryScreen(
                     )
                     Text(
                         text = if (summary.unassignedItems.isEmpty()) {
-                            "Total ${CurrencyFormat.formatCents(summary.grandTotalCents)}"
+                            "Total ${CurrencyFormat.formatCents(summary.grandTotalCents, sym)}"
                         } else {
-                            "Bill ${CurrencyFormat.formatCents(summary.grandTotalCents)}"
+                            "Bill ${CurrencyFormat.formatCents(summary.grandTotalCents, sym)}"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
@@ -397,7 +541,7 @@ fun SplitSummaryScreen(
                 }
                 if (summary.unassignedItems.isNotEmpty()) {
                     Text(
-                        text = "Assigned so far: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents)} · Remaining unassigned: ${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)}",
+                        text = "Assigned so far: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents, sym)} · Remaining unassigned: ${CurrencyFormat.formatCents(summary.unassignedSubtotalCents, sym)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -405,59 +549,137 @@ fun SplitSummaryScreen(
             }
         }
 
-        // 4. Clean Per-Person Cards
+        // 5. Per-Person Breakdown Cards (with Paid ✓ toggle & 1-Tap Request)
         items(summary.personBreakdowns, key = { it.person.id }) { breakdown ->
-            PersonBreakdownCard(breakdown = breakdown)
+            val isPayer = breakdown.person.id == uiState.payerPersonId
+            val isPaid = breakdown.person.id in uiState.paidPersonIds
+            PersonBreakdownCard(
+                breakdown = breakdown,
+                currencySymbol = sym,
+                isPayer = isPayer,
+                isPaid = isPaid,
+                payerName = uiState.payerPerson?.name,
+                onTogglePaid = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTogglePersonPaid(breakdown.person.id)
+                },
+                onRequestPayment = { requestBreakdown = breakdown }
+            )
         }
 
-        // 5. Copy & Share Totals Actions
+        // 6. Save to History + Share PNG Card + Copy + Share Text Actions
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("BillSplit Summary", buildShareText()))
-                        copiedFeedback = true
-                    },
-                    modifier = Modifier.height(52.dp),
-                    shape = RoundedCornerShape(16.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy bill summary"
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (copiedFeedback) "Copied" else "Copy", fontWeight = FontWeight.SemiBold)
+                    FilledTonalButton(
+                        onClick = {
+                            if (onSaveBillToHistory()) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                savedFeedback = true
+                            }
+                        },
+                        enabled = uiState.items.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (savedFeedback) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (savedFeedback) "Saved ✓" else "Save Bill", maxLines = 1, softWrap = false)
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            runCatching {
+                                val uri = SummaryImageRenderer.renderAndSavePngUri(
+                                    context = context,
+                                    title = uiState.billTitle,
+                                    summary = summary,
+                                    currencySymbol = sym,
+                                    payerName = uiState.payerPerson?.name,
+                                    paidPersonIds = uiState.paidPersonIds
+                                )
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "image/png"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "BillSplit — ${uiState.billTitle}")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Summary Card"))
+                            }
+                        },
+                        enabled = uiState.items.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share Card", maxLines = 1, softWrap = false)
+                    }
                 }
 
-                Button(
-                    onClick = {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "Bill Split Summary")
-                            putExtra(Intent.EXTRA_TEXT, buildShareText())
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share Bill Split"))
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Share Totals", fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("BillSplit Summary", buildShareText()))
+                            copiedFeedback = true
+                        },
+                        modifier = Modifier.height(50.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy bill summary"
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (copiedFeedback) "Copied" else "Copy", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Button(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "BillSplit — ${uiState.billTitle}")
+                                putExtra(Intent.EXTRA_TEXT, buildShareText())
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Bill Split"))
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Share Totals", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
     }
 
     if (showServiceChargeDialog) {
-        ServiceChargeDialog(
+        AmountEditDialog(
+            title = "Service Charge on Bill",
+            description = "If a service charge is entered, extra tip automatically resets to 0%. Clear it to restore the default 10% tip.",
+            fieldLabel = "Service charge ($sym)",
             currentCents = uiState.serviceChargeCents,
+            percentPresets = null,
+            baseSubtotalCents = summary.billItemsSubtotalCents,
             onDismiss = { showServiceChargeDialog = false },
             onSave = { newCents ->
                 onServiceChargeCentsChanged(newCents)
@@ -465,11 +687,112 @@ fun SplitSummaryScreen(
             }
         )
     }
+
+    if (showTaxDialog) {
+        AmountEditDialog(
+            title = "Sales Tax / VAT",
+            description = "Tax is split proportionally based on each person's item subtotal.",
+            fieldLabel = "Tax amount ($sym)",
+            currentCents = uiState.taxCents,
+            percentPresets = null,
+            baseSubtotalCents = summary.billItemsSubtotalCents,
+            onDismiss = { showTaxDialog = false },
+            onSave = { newCents ->
+                onTaxCentsChanged(newCents)
+                showTaxDialog = false
+            }
+        )
+    }
+
+    if (showDiscountDialog) {
+        AmountEditDialog(
+            title = "Discount / Promo / Happy Hour",
+            description = "Discounts are prorated fairly across everyone's items before tip.",
+            fieldLabel = "Discount amount ($sym)",
+            currentCents = uiState.discountCents,
+            percentPresets = listOf(10, 15, 20, 25),
+            baseSubtotalCents = summary.billItemsSubtotalCents,
+            onDismiss = { showDiscountDialog = false },
+            onSave = { newCents ->
+                onDiscountCentsChanged(newCents)
+                showDiscountDialog = false
+            }
+        )
+    }
+
+    requestBreakdown?.let { target ->
+        PaymentRequestDialog(
+            breakdown = target,
+            currencySymbol = sym,
+            paymentInfo = uiState.paymentInfo,
+            onOpenLink = { provider ->
+                val url = buildPaymentUrl(provider, target) ?: return@PaymentRequestDialog
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            },
+            onShareRequestText = {
+                val msg = buildPersonRequestText(target)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, msg)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Send Payment Request"))
+                requestBreakdown = null
+            },
+            onConfigureHandles = {
+                requestBreakdown = null
+                onOpenSettings()
+            },
+            onDismiss = { requestBreakdown = null }
+        )
+    }
+}
+
+@Composable
+private fun ChargeActionChip(
+    label: String,
+    active: Boolean,
+    activeBg: Color,
+    activeFg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (active) activeBg else MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (active) activeFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
+private fun PersonBreakdownCard(
+    breakdown: PersonBreakdown,
+    currencySymbol: String,
+    isPayer: Boolean,
+    isPaid: Boolean,
+    payerName: String?,
+    onTogglePaid: () -> Unit,
+    onRequestPayment: () -> Unit
+) {
     val accent = Color(breakdown.person.colorHex)
 
     Card(
@@ -478,7 +801,7 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.5.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+            .border(1.5.dp, accent.copy(alpha = if (isPaid) 0.25f else 0.45f), RoundedCornerShape(20.dp))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -486,7 +809,7 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
@@ -509,7 +832,12 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${breakdown.assignedItems.size} item${if (breakdown.assignedItems.size == 1) "" else "s"}",
+                            text = when {
+                                isPayer -> "Paid the bill · ${breakdown.assignedItems.size} item${if (breakdown.assignedItems.size == 1) "" else "s"}"
+                                !payerName.isNullOrBlank() && breakdown.totalOwedCents > 0 ->
+                                    "Owes $payerName · ${breakdown.assignedItems.size} item${if (breakdown.assignedItems.size == 1) "" else "s"}"
+                                else -> "${breakdown.assignedItems.size} item${if (breakdown.assignedItems.size == 1) "" else "s"}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -518,10 +846,10 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = accent.copy(alpha = 0.12f)
+                    color = accent.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = CurrencyFormat.formatCents(breakdown.totalOwedCents),
+                        text = CurrencyFormat.formatCents(breakdown.totalOwedCents, currencySymbol),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
                         color = accent,
@@ -537,16 +865,18 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     breakdown.assignedItems.forEach { share ->
+                        val ratioLabel = when {
+                            share.weight != 1 || share.totalWeight != share.splitCount ->
+                                "${share.item.name} (${share.weight}/${share.totalWeight})"
+                            share.splitCount > 1 -> "${share.item.name} (1/${share.splitCount})"
+                            else -> share.item.name
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (share.splitCount > 1) {
-                                    "${share.item.name} (1/${share.splitCount})"
-                                } else {
-                                    share.item.name
-                                },
+                                text = ratioLabel,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
@@ -554,7 +884,7 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
                                     .padding(end = 8.dp)
                             )
                             Text(
-                                text = CurrencyFormat.formatCents(share.shareCents),
+                                text = CurrencyFormat.formatCents(share.shareCents, currencySymbol),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
@@ -563,33 +893,108 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
                 }
             }
 
-            if (breakdown.taxShareCents > 0 || breakdown.serviceChargeShareCents > 0 || breakdown.tipShareCents > 0) {
+            if (breakdown.discountShareCents > 0 || breakdown.taxShareCents > 0 || breakdown.serviceChargeShareCents > 0 || breakdown.tipShareCents > 0) {
                 Spacer(Modifier.height(10.dp))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (breakdown.discountShareCents > 0) {
+                        MetaPill(
+                            text = "Discount -${CurrencyFormat.formatCents(breakdown.discountShareCents, currencySymbol)}",
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
                     if (breakdown.taxShareCents > 0) {
                         MetaPill(
-                            text = "Tax ${CurrencyFormat.formatCents(breakdown.taxShareCents)}",
+                            text = "Tax ${CurrencyFormat.formatCents(breakdown.taxShareCents, currencySymbol)}",
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (breakdown.serviceChargeShareCents > 0) {
                         MetaPill(
-                            text = "Service ${CurrencyFormat.formatCents(breakdown.serviceChargeShareCents)}",
+                            text = "Service ${CurrencyFormat.formatCents(breakdown.serviceChargeShareCents, currencySymbol)}",
                             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                             contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                         )
                     }
                     if (breakdown.tipShareCents > 0) {
                         MetaPill(
-                            text = "Tip ${CurrencyFormat.formatCents(breakdown.tipShareCents)}",
+                            text = "Tip ${CurrencyFormat.formatCents(breakdown.tipShareCents, currencySymbol)}",
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                    }
+                }
+            }
+
+            // Paid tracker + 1-tap payment request row for non-payers
+            if (!isPayer && breakdown.totalOwedCents > 0) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isPaid) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onTogglePaid)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPaid) Icons.Rounded.CheckCircle else Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = if (isPaid) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isPaid) "Paid ✓" else "Mark Paid",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isPaid) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    if (!isPaid) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onRequestPayment)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Request",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -617,9 +1022,15 @@ private fun MetaPill(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ServiceChargeDialog(
+private fun AmountEditDialog(
+    title: String,
+    description: String,
+    fieldLabel: String,
     currentCents: Int,
+    percentPresets: List<Int>?,
+    baseSubtotalCents: Int,
     onDismiss: () -> Unit,
     onSave: (Int) -> Unit
 ) {
@@ -629,22 +1040,39 @@ private fun ServiceChargeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Service Charge on Bill") },
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "If a service charge is entered, extra tip automatically resets to 0%. Clear it to restore the default 10% tip.",
+                    text = description,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("Service charge amount (e.g. 13.75)") },
+                    label = { Text(fieldLabel) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!percentPresets.isNullOrEmpty() && baseSubtotalCents > 0) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        percentPresets.forEach { pct ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val calc = ((baseSubtotalCents * pct) / 100.0).roundToInt()
+                                    text = "%.2f".format(calc / 100.0)
+                                },
+                                label = { Text("$pct% off") }
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -657,12 +1085,82 @@ private fun ServiceChargeDialog(
             Row {
                 if (currentCents > 0) {
                     OutlinedButton(onClick = { onSave(0) }) {
-                        Text("Remove")
+                        Text("Clear")
                     }
                     Spacer(Modifier.width(6.dp))
                 }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
+        }
+    )
+}
+
+@Composable
+private fun PaymentRequestDialog(
+    breakdown: PersonBreakdown,
+    currencySymbol: String,
+    paymentInfo: PaymentInfo,
+    onOpenLink: (provider: String) -> Unit,
+    onShareRequestText: () -> Unit,
+    onConfigureHandles: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val amount = CurrencyFormat.formatCents(breakdown.totalOwedCents, currencySymbol)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Request $amount from ${breakdown.person.name}", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (paymentInfo.venmoHandle.isNotBlank()) {
+                    Button(
+                        onClick = { onOpenLink("venmo") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Open Venmo (@${paymentInfo.venmoHandle})")
+                    }
+                }
+                if (paymentInfo.paypalHandle.isNotBlank()) {
+                    Button(
+                        onClick = { onOpenLink("paypal") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Open PayPal.me/${paymentInfo.paypalHandle}")
+                    }
+                }
+                if (paymentInfo.cashAppHandle.isNotBlank()) {
+                    Button(
+                        onClick = { onOpenLink("cashapp") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Open Cash App (\$${paymentInfo.cashAppHandle})")
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = onShareRequestText,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Send Itemized Text Request")
+                }
+
+                if (!paymentInfo.hasAny) {
+                    TextButton(
+                        onClick = onConfigureHandles,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Add Venmo / PayPal / Cash App handles in Settings")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

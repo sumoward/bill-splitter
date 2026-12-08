@@ -15,10 +15,14 @@ data class BillItem(
     val priceCents: Int,
     val quantity: Int = 1,
     val assignedPersonIds: Set<String> = emptySet(),
+    val assigneeWeights: Map<String, Int> = emptyMap(),
     val rawLine: String = "",
     val normalizedTop: Float? = null,
     val normalizedBottom: Float? = null
-)
+) {
+    fun weightFor(personId: String): Int = (assigneeWeights[personId] ?: 1).coerceIn(1, 10)
+    fun hasCustomWeights(): Boolean = assignedPersonIds.any { weightFor(it) != 1 }
+}
 
 enum class GroupMode {
     TWO_PERSON,
@@ -29,6 +33,57 @@ enum class TipSplitMode {
     EVEN_ACROSS_EVERYONE,
     PROPORTIONAL_TO_ITEMS
 }
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("Auto"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+data class CurrencyOption(
+    val code: String,
+    val symbol: String,
+    val label: String
+)
+
+object SupportedCurrencies {
+    val all = listOf(
+        CurrencyOption("USD", "$", "USD ($)"),
+        CurrencyOption("GBP", "£", "GBP (£)"),
+        CurrencyOption("EUR", "€", "EUR (€)"),
+        CurrencyOption("CAD", "CA$", "CAD (CA$)"),
+        CurrencyOption("AUD", "A$", "AUD (A$)"),
+        CurrencyOption("JPY", "¥", "JPY (¥)")
+    )
+}
+
+data class PaymentInfo(
+    val venmoHandle: String = "",
+    val paypalHandle: String = "",
+    val cashAppHandle: String = "",
+    val bankNote: String = ""
+) {
+    val hasAny: Boolean
+        get() = venmoHandle.isNotBlank() || paypalHandle.isNotBlank() ||
+            cashAppHandle.isNotBlank() || bankNote.isNotBlank()
+}
+
+data class SavedBillRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val savedAtMillis: Long = System.currentTimeMillis(),
+    val currencySymbol: String = "$",
+    val grandTotalCents: Int,
+    val items: List<BillItem>,
+    val activePeople: List<Person>,
+    val taxCents: Int = 0,
+    val discountCents: Int = 0,
+    val serviceChargeCents: Int = 0,
+    val tipPercent: Float = 10f,
+    val tipSplitMode: TipSplitMode = TipSplitMode.EVEN_ACROSS_EVERYONE,
+    val payerPersonId: String = "me",
+    val paidPersonIds: Set<String> = emptySet()
+)
 
 data class OcrLineBox(
     val text: String,
@@ -43,8 +98,11 @@ data class ParsedReceipt(
     val detectedServiceChargeCents: Int? = null,
     val detectedServiceChargePercent: Double? = null,
     val detectedTaxCents: Int? = null,
+    val detectedDiscountCents: Int? = null,
     val detectedSubtotalCents: Int? = null,
     val detectedTotalCents: Int? = null,
+    val detectedCurrencySymbol: String? = null,
+    val detectedMerchantName: String? = null,
     val rawText: String = ""
 ) {
     val hasServiceCharge: Boolean
@@ -54,13 +112,16 @@ data class ParsedReceipt(
 data class AssignedItemShare(
     val item: BillItem,
     val shareCents: Int,
-    val splitCount: Int
+    val splitCount: Int,
+    val weight: Int = 1,
+    val totalWeight: Int = splitCount
 )
 
 data class PersonBreakdown(
     val person: Person,
     val assignedItems: List<AssignedItemShare>,
     val itemsSubtotalCents: Int,
+    val discountShareCents: Int = 0,
     val taxShareCents: Int,
     val serviceChargeShareCents: Int,
     val tipShareCents: Int,
@@ -72,6 +133,7 @@ data class SplitSummary(
     val unassignedItems: List<BillItem>,
     val unassignedSubtotalCents: Int,
     val billItemsSubtotalCents: Int,
+    val discountCents: Int = 0,
     val taxCents: Int,
     val serviceChargeCents: Int,
     val additionalTipCents: Int,

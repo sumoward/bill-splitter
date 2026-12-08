@@ -86,4 +86,27 @@ class ReceiptParserTest {
         assertFalse(pizza.hasServiceCharge)
         assertEquals(11500, pizza.detectedSubtotalCents)
     }
+
+    @Test
+    fun `detects currency symbol, merchant name, and discount without false positives on coffee`() {
+        val raw = """
+            SOHO BRASSERIE LONDON
+            Flat White Coffee          £4.20
+            2x Fish & Chips            £34.00
+            Happy Hour Discount       -£6.00
+            VAT                        £3.22
+            Total                      £35.42
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parseRawText(raw)
+
+        assertEquals("SOHO BRASSERIE LONDON", parsed.detectedMerchantName)
+        assertEquals("£", parsed.detectedCurrencySymbol)
+        assertEquals(2, parsed.items.size)
+        assertEquals("Flat White Coffee", parsed.items[0].name)
+        assertEquals(420, parsed.items[0].priceCents)
+        assertEquals(600, parsed.detectedDiscountCents)
+        assertEquals(322, parsed.detectedTaxCents)
+        assertEquals(3542, parsed.detectedTotalCents)
+    }
 }
