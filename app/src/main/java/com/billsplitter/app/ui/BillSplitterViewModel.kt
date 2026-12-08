@@ -315,6 +315,16 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun removePersonFromItem(itemId: String, personId: String) {
+        _uiState.update { state ->
+            val updatedItems = state.items.map { item ->
+                if (item.id != itemId || personId !in item.assignedPersonIds) return@map item
+                item.copy(assignedPersonIds = item.assignedPersonIds - personId)
+            }
+            state.copy(items = updatedItems).recalculated()
+        }
+    }
+
     fun addOrUpdateItem(existingId: String?, name: String, priceCents: Int) {
         val cleanName = name.trim()
         if (cleanName.isEmpty() || priceCents <= 0) return

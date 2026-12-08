@@ -1,6 +1,7 @@
 package com.billsplitter.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -18,17 +20,26 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.billsplitter.app.model.BillItem
+import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.ui.screens.AssignItemsScreen
 import com.billsplitter.app.ui.screens.CameraCaptureScreen
 import com.billsplitter.app.ui.screens.SplitSummaryScreen
@@ -56,9 +69,33 @@ fun BillSplitterApp(
     val uiState by viewModel.uiState.collectAsState()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val scope = rememberCoroutineScope()
+    var showUnassignedGuardDialog by remember { mutableStateOf(false) }
+    var allowProceedWithUnassigned by remember { mutableStateOf(false) }
 
     fun slideTo(page: Int) {
         scope.launch { pagerState.animateScrollToPage(page) }
+    }
+
+    fun requestGoToSplit() {
+        if (uiState.items.isNotEmpty() && uiState.summary.unassignedItems.isNotEmpty()) {
+            showUnassignedGuardDialog = true
+        } else {
+            slideTo(2)
+        }
+    }
+
+    // Intercept horizontal swipes into 3. Split when unassigned items remain
+    LaunchedEffect(pagerState.settledPage, uiState.summary.unassignedItems.size) {
+        if (pagerState.settledPage != 2) {
+            allowProceedWithUnassigned = false
+        } else if (
+            uiState.items.isNotEmpty() &&
+            uiState.summary.unassignedItems.isNotEmpty() &&
+            !allowProceedWithUnassigned
+        ) {
+            showUnassignedGuardDialog = true
+            pagerState.animateScrollToPage(1)
+        }
     }
 
     Scaffold(
@@ -105,7 +142,10 @@ fun BillSplitterApp(
                         }
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = statusBg
+                            color = statusBg,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = uiState.items.isNotEmpty()) { slideTo(1) }
                         ) {
                             Text(
                                 text = statusText,
@@ -147,7 +187,7 @@ fun BillSplitterApp(
                             icon = Icons.Rounded.Calculate,
                             selected = pagerState.currentPage == 2,
                             modifier = Modifier.weight(1f),
-                            onClick = { slideTo(2) }
+                            onClick = { requestGoToSplit() }
                         )
                     }
                 }
@@ -186,6 +226,7 @@ fun BillSplitterApp(
                     onItemTapped = viewModel::onItemTapped,
                     onShareItemWithEveryone = viewModel::shareItemWithEveryone,
                     onTogglePersonOnItem = viewModel::togglePersonOnItem,
+                    onRemovePersonFromItem = viewModel::removePersonFromItem,
                     onSaveItem = viewModel::addOrUpdateItem,
                     onDeleteItem = viewModel::deleteItem,
                     onSplitUnassignedEvenly = viewModel::assignAllUnassignedEvenly,
@@ -193,7 +234,7 @@ fun BillSplitterApp(
                         viewModel.loadSampleBill(sample) { }
                     },
                     onGoToCamera = { slideTo(0) },
-                    onGoToSummary = { slideTo(2) }
+                    onGoToSummary = { requestGoToSplit() }
                 )
 
                 else -> SplitSummaryScreen(
@@ -208,6 +249,147 @@ fun BillSplitterApp(
             }
         }
     }
+
+    if (showUnassignedGuardDialog && uiState.summary.unassignedItems.isNotEmpty()) {
+        UnassignedItemsGuardDialog(
+            unassignedItems = uiState.summary.unassignedItems,
+            unassignedSubtotalCents = uiState.summary.unassignedSubtotalCents,
+            activePeopleCount = uiState.activePeople.size,
+            onDismiss = {
+                showUnassignedGuardDialog = false
+                if (pagerState.currentPage != 1) slideTo(1)
+            },
+            onSplitEvenlyAndContinue = {
+                viewModel.assignAllUnassignedEvenly()
+                showUnassignedGuardDialog = false
+                slideTo(2)
+            },
+            onProceedAnyway = {
+                allowProceedWithUnassigned = true
+                showUnassignedGuardDialog = false
+                slideTo(2)
+            }
+        )
+    }
+}
+
+@Composable
+private fun UnassignedItemsGuardDialog(
+    unassignedItems: List<BillItem>,
+    unassignedSubtotalCents: Int,
+    activePeopleCount: Int,
+    onDismiss: () -> Unit,
+    onSplitEvenlyAndContinue: () -> Unit,
+    onProceedAnyway: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "${unassignedItems.size} Unassigned Item${if (unassignedItems.size == 1) "" else "s"}",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${CurrencyFormat.formatCents(unassignedSubtotalCents)} hasn't been assigned to anyone yet. How would you like to handle it before splitting?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        unassignedItems.take(5).forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (item.quantity > 1) "${item.quantity}x ${item.name}" else item.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = CurrencyFormat.formatCents(item.priceCents),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                        if (unassignedItems.size > 5) {
+                            Text(
+                                text = "+ ${unassignedItems.size - 5} more unassigned",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onSplitEvenlyAndContinue,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = "Split Evenly (${activePeopleCount} ways) & Continue",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Go Back & Assign")
+                    }
+                    TextButton(
+                        onClick = onProceedAnyway,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Continue Without Assigning",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {}
+    )
 }
 
 @Composable

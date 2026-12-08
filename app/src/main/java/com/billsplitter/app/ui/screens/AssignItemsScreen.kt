@@ -105,6 +105,7 @@ fun AssignItemsScreen(
     onItemTapped: (String) -> Unit,
     onShareItemWithEveryone: (String) -> Unit,
     onTogglePersonOnItem: (itemId: String, personId: String) -> Unit,
+    onRemovePersonFromItem: (itemId: String, personId: String) -> Unit,
     onSaveItem: (existingId: String?, name: String, priceCents: Int) -> Unit,
     onDeleteItem: (String) -> Unit,
     onSplitUnassignedEvenly: () -> Unit,
@@ -451,6 +452,7 @@ fun AssignItemsScreen(
                         isAllShared = isAllShared,
                         onTap = { onItemTapped(item.id) },
                         onShareAll = { onShareItemWithEveryone(item.id) },
+                        onRemoveAssignee = { personId -> onRemovePersonFromItem(item.id, personId) },
                         onEdit = { editingItem = item }
                     )
                 }
@@ -707,6 +709,7 @@ private fun VisualBillItemRow(
     isAllShared: Boolean,
     onTap: () -> Unit,
     onShareAll: () -> Unit,
+    onRemoveAssignee: (String) -> Unit,
     onEdit: () -> Unit
 ) {
     val primaryColor = assignees.firstOrNull()?.let { Color(it.colorHex) }
@@ -775,20 +778,34 @@ private fun VisualBillItemRow(
                 } else {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         assignees.forEach { person ->
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = Color(person.colorHex)
+                                color = Color(person.colorHex),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onRemoveAssignee(person.id) }
                             ) {
-                                Text(
-                                    text = person.name,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = person.name,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove ${person.name} from ${item.name}",
+                                        tint = Color.White.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                             }
                         }
                         if (assignees.size > 1) {
