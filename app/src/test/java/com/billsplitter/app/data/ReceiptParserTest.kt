@@ -1,0 +1,62 @@
+package com.billsplitter.app.data
+
+import com.billsplitter.app.model.OcrLineBox
+import com.billsplitter.app.model.SampleReceipts
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ReceiptParserTest {
+
+    @Test
+    fun `parses casual dinner bill without service charge`() {
+        val parsed = ReceiptParser.parseRawText(SampleReceipts.casualDinnerRaw)
+
+        assertEquals(10, parsed.items.size)
+        assertEquals("Margherita Flatbread", parsed.items.first().name)
+        assertEquals(1450, parsed.items.first().priceCents)
+        assertEquals("Tiramisu", parsed.items.last().name)
+        assertEquals(850, parsed.items.last().priceCents)
+        assertFalse(parsed.hasServiceCharge)
+        assertNull(parsed.detectedServiceChargeCents)
+        assertEquals(12950, parsed.detectedSubtotalCents)
+        assertEquals(12950, parsed.detectedTotalCents)
+    }
+
+    @Test
+    fun `detects service charge and excludes it from food items`() {
+        val parsed = ReceiptParser.parseRawText(SampleReceipts.withServiceChargeRaw)
+
+        assertEquals(6, parsed.items.size)
+        assertTrue(parsed.hasServiceCharge)
+        assertEquals(1375, parsed.detectedServiceChargeCents)
+        assertEquals(12.5, parsed.detectedServiceChargePercent ?: 0.0, 0.01)
+
+        val negroni = parsed.items.first { it.name == "Negroni" }
+        assertEquals(2, negroni.quantity)
+        assertEquals(2400, negroni.priceCents)
+    }
+
+    @Test
+    fun `pairs left-aligned names with right-aligned prices from OCR boxes`() {
+        val boxes = listOf(
+            OcrLineBox(text = "Fish & Chips", left = 40f, top = 200f, right = 320f, bottom = 240f),
+            OcrLineBox(text = "$18.50", left = 720f, top = 204f, right = 880f, bottom = 242f),
+            OcrLineBox(text = "Sparkling Water", left = 42f, top = 270f, right = 350f, bottom = 310f),
+            OcrLineBox(text = "$4.00", left = 740f, top = 268f, right = 880f, bottom = 308f),
+            OcrLineBox(text = "Optional Service 12%", left = 40f, top = 360f, right = 420f, bottom = 400f),
+            OcrLineBox(text = "$2.70", left = 740f, top = 362f, right = 880f, bottom = 400f)
+        )
+
+        val parsed = ReceiptParser.parseOcrBoxes(boxes, imageHeight = 1200f)
+
+        assertEquals(2, parsed.items.size)
+        assertEquals("Fish & Chips", parsed.items[0].name)
+        assertEquals(1850, parsed.items[0].priceCents)
+        assertEquals("Sparkling Water", parsed.items[1].name)
+        assertEquals(400, parsed.items[1].priceCents)
+        assertEquals(270, parsed.detectedServiceChargeCents)
+    }
+}

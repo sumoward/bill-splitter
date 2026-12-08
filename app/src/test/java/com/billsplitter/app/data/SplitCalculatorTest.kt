@@ -1,0 +1,95 @@
+package com.billsplitter.app.data
+
+import com.billsplitter.app.model.BillItem
+import com.billsplitter.app.model.PersonPalette
+import com.billsplitter.app.model.TipSplitMode
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SplitCalculatorTest {
+
+    private val me = PersonPalette.defaultFavorites[0]
+    private val brian = PersonPalette.defaultFavorites[1]
+    private val lexi = PersonPalette.defaultFavorites[2]
+    private val denise = PersonPalette.defaultFavorites[3]
+
+    @Test
+    fun `defaults to 10 percent tip divided across everyone when no service charge exists`() {
+        val items = listOf(
+            BillItem(name = "Salmon", priceCents = 2400, assignedPersonIds = setOf(me.id)),
+            BillItem(name = "Burger", priceCents = 1600, assignedPersonIds = setOf(brian.id)),
+            BillItem(name = "Risotto", priceCents = 2000, assignedPersonIds = setOf(lexi.id)),
+            BillItem(name = "Salad", priceCents = 2000, assignedPersonIds = setOf(denise.id))
+        )
+
+        val defaultTip = SplitCalculator.defaultTipPercent(hasServiceCharge = false)
+        assertEquals(10f, defaultTip)
+
+        val summary = SplitCalculator.calculate(
+            items = items,
+            activePeople = listOf(me, brian, lexi, denise),
+            serviceChargeCents = 0,
+            tipPercent = defaultTip,
+            tipSplitMode = TipSplitMode.EVEN_ACROSS_EVERYONE
+        )
+
+        // $80.00 subtotal -> $8.00 tip divided evenly across 4 people = $2.00 each
+        assertEquals(800, summary.additionalTipCents)
+        assertEquals(8800, summary.grandTotalCents)
+
+        val byId = summary.personBreakdowns.associateBy { it.person.id }
+        assertEquals(2600, byId[me.id]!!.totalOwedCents)
+        assertEquals(1800, byId[brian.id]!!.totalOwedCents)
+        assertEquals(2200, byId[lexi.id]!!.totalOwedCents)
+        assertEquals(2200, byId[denise.id]!!.totalOwedCents)
+    }
+
+    @Test
+    fun `adds zero extra tip by default when service charge is on the bill`() {
+        val items = listOf(
+            BillItem(name = "Steak", priceCents = 3000, assignedPersonIds = setOf(me.id)),
+            BillItem(name = "Pasta", priceCents = 2000, assignedPersonIds = setOf(brian.id))
+        )
+
+        val defaultTip = SplitCalculator.defaultTipPercent(hasServiceCharge = true)
+        assertEquals(0f, defaultTip)
+
+        val summary = SplitCalculator.calculate(
+            items = items,
+            activePeople = listOf(me, brian),
+            serviceChargeCents = 600,
+            tipPercent = defaultTip,
+            tipSplitMode = TipSplitMode.EVEN_ACROSS_EVERYONE
+        )
+
+        assertEquals(0, summary.additionalTipCents)
+        assertEquals(600, summary.serviceChargeCents)
+        assertEquals(5600, summary.grandTotalCents)
+
+        val byId = summary.personBreakdowns.associateBy { it.person.id }
+        assertEquals(3300, byId[me.id]!!.totalOwedCents)
+        assertEquals(2300, byId[brian.id]!!.totalOwedCents)
+    }
+
+    @Test
+    fun `splits shared appetizers accurately with zero penny drift`() {
+        val items = listOf(
+            BillItem(
+                name = "Shared Calamari",
+                priceCents = 1000,
+                assignedPersonIds = setOf(me.id, brian.id, lexi.id)
+            )
+        )
+
+        val summary = SplitCalculator.calculate(
+            items = items,
+            activePeople = listOf(me, brian, lexi),
+            serviceChargeCents = 0,
+            tipPercent = 10f
+        )
+
+        // $10.00 + $1.00 tip = $11.00 total -> sum of all people's owed cents must equal 1100 exactly
+        val sumOwed = summary.personBreakdowns.sumOf { it.totalOwedCents }
+        assertEquals(1100, sumOwed)
+    }
+}
