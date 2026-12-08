@@ -44,6 +44,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -80,6 +82,8 @@ import com.billsplitter.app.model.BillItem
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.model.GroupMode
 import com.billsplitter.app.model.Person
+import com.billsplitter.app.model.SampleBill
+import com.billsplitter.app.model.SampleReceipts
 import com.billsplitter.app.ui.BillUiState
 import kotlin.math.roundToInt
 
@@ -104,7 +108,7 @@ fun AssignItemsScreen(
     onSaveItem: (existingId: String?, name: String, priceCents: Int) -> Unit,
     onDeleteItem: (String) -> Unit,
     onSplitUnassignedEvenly: () -> Unit,
-    onLoadSample: (includeServiceCharge: Boolean) -> Unit,
+    onLoadSample: (SampleBill) -> Unit,
     onGoToCamera: () -> Unit,
     onGoToSummary: () -> Unit
 ) {
@@ -112,6 +116,7 @@ fun AssignItemsScreen(
     var editingItem by remember { mutableStateOf<BillItem?>(null) }
     var showNewItemDialog by remember { mutableStateOf(false) }
     var showPhotoPreview by remember { mutableStateOf(true) }
+    var showDemoSwitcher by remember { mutableStateOf(false) }
 
     val selectedPerson = uiState.selectedPerson
     val selectedColor = selectedPerson?.let { Color(it.colorHex) } ?: MaterialTheme.colorScheme.primary
@@ -346,8 +351,7 @@ fun AssignItemsScreen(
                 item {
                     EmptyBillCard(
                         onTakePhoto = onGoToCamera,
-                        onLoadSampleNoService = { onLoadSample(false) },
-                        onLoadSampleWithService = { onLoadSample(true) },
+                        onLoadSample = onLoadSample,
                         onAddManualItem = { showNewItemDialog = true }
                     )
                 }
@@ -361,18 +365,77 @@ fun AssignItemsScreen(
                         Text(
                             text = "Bill Items (${uiState.items.size})",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (uiState.summary.unassignedItems.isNotEmpty()) {
-                                TextButton(onClick = onSplitUnassignedEvenly) {
-                                    Text("Split Rest Evenly", style = MaterialTheme.typography.labelMedium)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box {
+                                TextButton(
+                                    onClick = { showDemoSwitcher = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Demos",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showDemoSwitcher,
+                                    onDismissRequest = { showDemoSwitcher = false }
+                                ) {
+                                    SampleReceipts.all.forEach { sample ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                                                    Text(
+                                                        text = sample.title,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = sample.subtitle,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                showDemoSwitcher = false
+                                                onLoadSample(sample)
+                                            }
+                                        )
+                                    }
                                 }
                             }
-                            TextButton(onClick = { showNewItemDialog = true }) {
+                            TextButton(
+                                onClick = { showNewItemDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(2.dp))
-                                Text("Add Item", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = "Add Item",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -792,8 +855,7 @@ private fun VisualBillItemRow(
 @Composable
 private fun EmptyBillCard(
     onTakePhoto: () -> Unit,
-    onLoadSampleNoService: () -> Unit,
-    onLoadSampleWithService: () -> Unit,
+    onLoadSample: (SampleBill) -> Unit,
     onAddManualItem: () -> Unit
 ) {
     Card(
@@ -803,7 +865,7 @@ private fun EmptyBillCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
@@ -813,11 +875,11 @@ private fun EmptyBillCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Snap a clear photo of your receipt or load a sample bill to try tapping and splitting right away.",
+                text = "Snap a clear photo of your receipt or load a demo bill to try tapping and splitting right away.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onTakePhoto,
                 modifier = Modifier.fillMaxWidth(),
@@ -827,27 +889,82 @@ private fun EmptyBillCard(
                 Spacer(Modifier.width(8.dp))
                 Text("Take Photo of Bill")
             }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Try a Demo Bill (${SampleReceipts.all.size})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SampleReceipts.all.forEach { sample ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onLoadSample(sample) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = sample.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = sample.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onLoadSampleNoService,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Sample: Dinner (10% Default Tip)")
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onLoadSampleWithService,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Sample: 12.5% Service Charge Included")
-            }
-            Spacer(Modifier.height(8.dp))
             TextButton(onClick = onAddManualItem) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Spacer(Modifier.width(4.dp))

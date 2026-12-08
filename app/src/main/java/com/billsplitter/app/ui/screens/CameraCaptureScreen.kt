@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.billsplitter.app.model.SampleBill
+import com.billsplitter.app.model.SampleReceipts
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -87,7 +89,7 @@ fun CameraCaptureScreen(
     scanMessage: String?,
     onPhotoCaptured: (File) -> Unit,
     onGalleryPicked: (Uri) -> Unit,
-    onLoadSample: (includeServiceCharge: Boolean) -> Unit,
+    onLoadSample: (SampleBill) -> Unit,
     onSkipToBill: () -> Unit
 ) {
     val context = LocalContext.current
@@ -274,7 +276,7 @@ fun CameraCaptureScreen(
                         Text("Pick Photo")
                     }
                     FilledTonalButton(
-                        onClick = { onLoadSample(false) }
+                        onClick = { onLoadSample(SampleReceipts.all.first()) }
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -354,20 +356,32 @@ fun CameraCaptureScreen(
                         expanded = showSampleMenu,
                         onDismissRequest = { showSampleMenu = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Sample: Dinner (No service charge → 10% tip)") },
-                            onClick = {
-                                showSampleMenu = false
-                                onLoadSample(false)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Sample: 12.5% Service Charge (0% extra tip)") },
-                            onClick = {
-                                showSampleMenu = false
-                                onLoadSample(true)
-                            }
-                        )
+                        SampleReceipts.all.forEach { sample ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                                        Text(
+                                            text = sample.title,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = sample.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    showSampleMenu = false
+                                    onLoadSample(sample)
+                                }
+                            )
+                        }
                     }
                 }
             }

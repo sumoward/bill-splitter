@@ -170,8 +170,8 @@ fun BillSplitterApp(
                     onGalleryPicked = { uri ->
                         viewModel.scanGalleryUri(uri) { slideTo(1) }
                     },
-                    onLoadSample = { includeService ->
-                        viewModel.loadSampleReceipt(includeService) { slideTo(1) }
+                    onLoadSample = { sample ->
+                        viewModel.loadSampleBill(sample) { slideTo(1) }
                     },
                     onSkipToBill = { slideTo(1) }
                 )
@@ -189,8 +189,8 @@ fun BillSplitterApp(
                     onSaveItem = viewModel::addOrUpdateItem,
                     onDeleteItem = viewModel::deleteItem,
                     onSplitUnassignedEvenly = viewModel::assignAllUnassignedEvenly,
-                    onLoadSample = { includeService ->
-                        viewModel.loadSampleReceipt(includeService) { }
+                    onLoadSample = { sample ->
+                        viewModel.loadSampleBill(sample) { }
                     },
                     onGoToCamera = { slideTo(0) },
                     onGoToSummary = { slideTo(2) }

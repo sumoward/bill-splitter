@@ -59,4 +59,31 @@ class ReceiptParserTest {
         assertEquals(400, parsed.items[1].priceCents)
         assertEquals(270, parsed.detectedServiceChargeCents)
     }
+
+    @Test
+    fun `parses all built-in demo bills accurately including tax and auto-gratuity`() {
+        assertEquals(6, SampleReceipts.all.size)
+
+        val brunch = ReceiptParser.parseRawText(SampleReceipts.brunchTwoRaw)
+        assertEquals(5, brunch.items.size)
+        assertEquals(424, brunch.detectedTaxCents)
+        assertFalse(brunch.hasServiceCharge)
+
+        val sushi = ReceiptParser.parseRawText(SampleReceipts.sushiNightRaw)
+        assertEquals(8, sushi.items.size)
+        assertEquals(969, sushi.detectedTaxCents)
+        assertFalse(sushi.hasServiceCharge)
+
+        val tapas = ReceiptParser.parseRawText(SampleReceipts.tapasGroupRaw)
+        assertEquals(8, tapas.items.size)
+        assertEquals(1096, tapas.detectedTaxCents)
+        assertTrue(tapas.hasServiceCharge)
+        assertEquals(2466, tapas.detectedServiceChargeCents)
+        assertEquals(18.0, tapas.detectedServiceChargePercent ?: 0.0, 0.01)
+
+        val pizza = ReceiptParser.parseRawText(SampleReceipts.pizzaPubRaw)
+        assertEquals(7, pizza.items.size)
+        assertFalse(pizza.hasServiceCharge)
+        assertEquals(11500, pizza.detectedSubtotalCents)
+    }
 }

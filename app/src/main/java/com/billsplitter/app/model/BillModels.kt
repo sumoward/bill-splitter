@@ -115,6 +115,14 @@ object CurrencyFormat {
     }
 }
 
+data class SampleBill(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val rawText: String,
+    val suggestedGroupMode: GroupMode
+)
+
 object SampleReceipts {
     /** Sample dinner bill with NO service charge -> app defaults to 10% tip divided across everyone. */
     val casualDinnerRaw = """
@@ -148,4 +156,113 @@ object SampleReceipts {
         Service Charge (12.5%)        13.75
         Total                        123.75
     """.trimIndent()
+
+    /** Quick 2-person cafe brunch with sales tax and no service charge. */
+    val brunchTwoRaw = """
+        SUNRISE ROASTERS CAFE
+        Table 3 - 2 Guests
+        2x Oat Flat White             11.00
+        Smashed Avocado Toast         14.50
+        Baked Shakshuka               16.00
+        Almond Croissant               5.50
+        Fresh Orange Juice             6.00
+        Subtotal                      53.00
+        Sales Tax                      4.24
+        Total                         57.24
+    """.trimIndent()
+
+    /** Great 3-way split scenario with shared sushi rolls, drinks, and sales tax. */
+    val sushiNightRaw = """
+        KOI SUSHI & RAMEN
+        Table 6 - 3 Guests
+        Steamed Edamame                6.50
+        2x Miso Soup                   8.00
+        Spicy Tuna Roll               14.00
+        Dragon Roll                   17.50
+        Tonkotsu Ramen                18.00
+        Salmon Sashimi                19.50
+        3x Asahi Draft                21.00
+        Matcha Cheesecake              9.50
+        Subtotal                     114.00
+        Sales Tax                      9.69
+        Total                        123.69
+    """.trimIndent()
+
+    /** Large group tapas night with sales tax AND 18% auto-gratuity. */
+    val tapasGroupRaw = """
+        CASA SOL TAPAS BAR
+        Party of 5 - Patio
+        Patatas Bravas                 9.50
+        Gambas al Ajillo              16.00
+        Jamon Iberico                 22.00
+        Padron Peppers                 8.50
+        2x Sangria Pitcher            52.00
+        Espresso Martini              14.00
+        Churros con Chocolate         10.00
+        Sparkling Water                5.00
+        Subtotal                     137.00
+        Sales Tax                     10.96
+        Auto-Gratuity (18%)           24.66
+        Total                        172.62
+    """.trimIndent()
+
+    /** Casual pizza & pub night ideal for shared pies and pitchers. */
+    val pizzaPubRaw = """
+        SLICE HOUSE & TAPROOM
+        Booth 11 - Friends
+        Hot Honey Pepperoni Pie       24.00
+        White Truffle Mushroom Pie    26.00
+        Garlic Knots                   8.50
+        Buffalo Wings                 15.50
+        Caesar Salad                  12.00
+        Craft Lager Pitcher           22.00
+        Root Beer Float                7.00
+        Subtotal                     115.00
+        Total                        115.00
+    """.trimIndent()
+
+    val all: List<SampleBill> = listOf(
+        SampleBill(
+            id = "casual_dinner",
+            title = "Harbor Bistro Dinner",
+            subtitle = "10 items · No service charge (10% tip)",
+            rawText = casualDinnerRaw,
+            suggestedGroupMode = GroupMode.MULTI_PERSON
+        ),
+        SampleBill(
+            id = "service_charge",
+            title = "Copper Kitchen (12.5% Service)",
+            subtitle = "6 items · Service included (0% extra tip)",
+            rawText = withServiceChargeRaw,
+            suggestedGroupMode = GroupMode.MULTI_PERSON
+        ),
+        SampleBill(
+            id = "brunch_two",
+            title = "Sunrise Coffee & Brunch",
+            subtitle = "5 items · 2-person cafe + sales tax",
+            rawText = brunchTwoRaw,
+            suggestedGroupMode = GroupMode.TWO_PERSON
+        ),
+        SampleBill(
+            id = "sushi_three",
+            title = "Koi Sushi & Ramen Night",
+            subtitle = "8 items · Great for 3-way shared rolls + tax",
+            rawText = sushiNightRaw,
+            suggestedGroupMode = GroupMode.MULTI_PERSON
+        ),
+        SampleBill(
+            id = "tapas_group",
+            title = "Casa Sol Tapas (18% Gratuity)",
+            subtitle = "8 items · Group share + tax + 18% gratuity",
+            rawText = tapasGroupRaw,
+            suggestedGroupMode = GroupMode.MULTI_PERSON
+        ),
+        SampleBill(
+            id = "pizza_pub",
+            title = "Slice House Pizza & Pub",
+            subtitle = "7 items · Shared pies & pitchers (10% tip)",
+            rawText = pizzaPubRaw,
+            suggestedGroupMode = GroupMode.MULTI_PERSON
+        )
+    )
 }

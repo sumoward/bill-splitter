@@ -108,15 +108,16 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun loadSampleReceipt(includeServiceCharge: Boolean, onComplete: () -> Unit) {
-        val raw = if (includeServiceCharge) {
-            SampleReceipts.withServiceChargeRaw
-        } else {
-            SampleReceipts.casualDinnerRaw
-        }
-        val parsed = ReceiptParser.parseRawText(raw)
+    fun loadSampleBill(sample: com.billsplitter.app.model.SampleBill, onComplete: () -> Unit) {
+        val parsed = ReceiptParser.parseRawText(sample.rawText)
+        setGroupMode(sample.suggestedGroupMode)
         applyParsedReceipt(parsed, previewBitmap = null)
         onComplete()
+    }
+
+    fun loadSampleReceipt(includeServiceCharge: Boolean, onComplete: () -> Unit) {
+        val sample = if (includeServiceCharge) SampleReceipts.all[1] else SampleReceipts.all[0]
+        loadSampleBill(sample, onComplete)
     }
 
     private fun applyParsedReceipt(parsed: ParsedReceipt, previewBitmap: Bitmap?) {
