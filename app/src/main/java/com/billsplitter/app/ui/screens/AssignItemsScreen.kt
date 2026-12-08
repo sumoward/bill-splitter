@@ -50,6 +50,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +60,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,8 +86,8 @@ import kotlin.math.roundToInt
 /**
  * Interactive visual bill display:
  * - Toggle between 2-Person (default) and Multi-Person (3-4+)
- * - Pick from persistent favorites (Me, Brian, Lexi, Denise, etc.)
- * - Tap any item on the bill to assign it to the selected person, or share across the group
+ * - Pick from persistent favorites (Me, Brian, Lexi, Denise, etc.) with live running subtotals
+ * - Switch cleanly between Single Person tap and Multi-Split (2-way / 3-way) tap modes
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -95,7 +97,7 @@ fun AssignItemsScreen(
     onPersonChipTapped: (String) -> Unit,
     onRemovePersonFromGroup: (String) -> Unit,
     onAddFavoritePerson: (String) -> Unit,
-    onToggleMultiTapShare: () -> Unit,
+    onSetMultiTapShareMode: (Boolean) -> Unit,
     onItemTapped: (String) -> Unit,
     onShareItemWithEveryone: (String) -> Unit,
     onTogglePersonOnItem: (itemId: String, personId: String) -> Unit,
@@ -113,6 +115,9 @@ fun AssignItemsScreen(
 
     val selectedPerson = uiState.selectedPerson
     val selectedColor = selectedPerson?.let { Color(it.colorHex) } ?: MaterialTheme.colorScheme.primary
+    val personSubtotalsById = remember(uiState.summary.personBreakdowns) {
+        uiState.summary.personBreakdowns.associate { it.person.id to it.itemsSubtotalCents }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -163,7 +168,7 @@ fun AssignItemsScreen(
 
                         Spacer(Modifier.height(10.dp))
 
-                        // Favorites chip strip
+                        // Favorites chip strip with live running subtotal for active diners
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -172,12 +177,14 @@ fun AssignItemsScreen(
                                 val isActive = person.id in uiState.activePersonIds
                                 val isSelected = person.id == uiState.selectedPersonId
                                 val pColor = Color(person.colorHex)
+                                val runningSubtotal = if (isActive) personSubtotalsById[person.id] ?: 0 else null
 
                                 FavoritePersonChip(
                                     person = person,
                                     color = pColor,
                                     isActive = isActive,
                                     isSelected = isSelected,
+                                    runningSubtotalCents = runningSubtotal,
                                     canRemove = uiState.groupMode == GroupMode.MULTI_PERSON &&
                                         isActive && uiState.activePersonIds.size > 2,
                                     onTap = { onPersonChipTapped(person.id) },
@@ -189,7 +196,9 @@ fun AssignItemsScreen(
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.clickable { showAddPersonDialog = true }
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { showAddPersonDialog = true }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -212,49 +221,48 @@ fun AssignItemsScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
 
-                        // Active tap brush instruction + multi-tap share toggle
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                        // Clear tap-behavior selector: Single Person vs Multi-Split (2-way / 3-way)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = !uiState.multiTapShareMode,
+                                onClick = { onSetMultiTapShareMode(false) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(selectedColor)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (uiState.multiTapShareMode) {
-                                        "Tap items to share with ${selectedPerson?.name ?: "person"}"
-                                    } else {
-                                        "Tap items to assign to ${selectedPerson?.name ?: "person"}"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Text("Assign 1 Person", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                             }
-
-                            FilterChip(
+                            SegmentedButton(
                                 selected = uiState.multiTapShareMode,
-                                onClick = onToggleMultiTapShare,
-                                label = {
-                                    Text(
-                                        text = if (uiState.multiTapShareMode) "Share Tap: ON" else "Share Tap",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                onClick = { onSetMultiTapShareMode(true) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                            ) {
+                                Text("Multi-Split (2–3+)", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(selectedColor)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (uiState.multiTapShareMode) {
+                                    "Tap items to add or remove ${selectedPerson?.name ?: "person"} on shared dishes"
+                                } else {
+                                    "Tap items to assign exclusively to ${selectedPerson?.name ?: "person"}"
                                 },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
-                                )
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -372,9 +380,12 @@ fun AssignItemsScreen(
 
                 items(uiState.items, key = { it.id }) { item ->
                     val assignees = uiState.activePeople.filter { it.id in item.assignedPersonIds }
+                    val isAllShared = uiState.activePersonIds.isNotEmpty() &&
+                        uiState.activePersonIds.all { it in item.assignedPersonIds }
                     VisualBillItemRow(
                         item = item,
                         assignees = assignees,
+                        isAllShared = isAllShared,
                         onTap = { onItemTapped(item.id) },
                         onShareAll = { onShareItemWithEveryone(item.id) },
                         onEdit = { editingItem = item }
@@ -422,45 +433,72 @@ fun AssignItemsScreen(
             }
         }
 
-        // Bottom live strip showing everyone's running total + button to slide to Split & Tip
+        // Bottom live strip with progress bar, quick Split Rest action, and Tip & Split button
         if (uiState.items.isNotEmpty()) {
+            val totalCount = uiState.items.size
+            val unassignedCount = uiState.summary.unassignedItems.size
+            val assignedCount = (totalCount - unassignedCount).coerceAtLeast(0)
+            val progress = if (totalCount > 0) assignedCount.toFloat() / totalCount.toFloat() else 0f
+
             Surface(
                 shadowElevation = 8.dp,
                 color = MaterialTheme.colorScheme.surface
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        val unassignedCount = uiState.summary.unassignedItems.size
-                        Text(
-                            text = if (unassignedCount == 0) {
-                                "All items assigned!"
-                            } else {
-                                "$unassignedCount item${if (unassignedCount == 1) "" else "s"} left to tap"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (unassignedCount == 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Total: ${CurrencyFormat.formatCents(uiState.summary.grandTotalCents)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Button(
-                        onClick = onGoToSummary,
-                        shape = RoundedCornerShape(14.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp),
+                        color = if (unassignedCount == 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Tip & Split")
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (unassignedCount == 0) {
+                                    "All $totalCount items assigned"
+                                } else {
+                                    "$unassignedCount unassigned (${CurrencyFormat.formatCents(uiState.summary.unassignedSubtotalCents)})"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (unassignedCount == 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Bill total: ${CurrencyFormat.formatCents(uiState.summary.grandTotalCents)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (unassignedCount > 0) {
+                            FilledTonalButton(
+                                onClick = onSplitUnassignedEvenly,
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text("Split Rest", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                            }
+                        }
+
+                        Button(
+                            onClick = onGoToSummary,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text("Split", maxLines = 1, softWrap = false)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -516,13 +554,14 @@ private fun FavoritePersonChip(
     color: Color,
     isActive: Boolean,
     isSelected: Boolean,
+    runningSubtotalCents: Int?,
     canRemove: Boolean,
     onTap: () -> Unit,
     onRemove: () -> Unit
 ) {
     val bgColor = when {
         isSelected -> color
-        isActive -> color.copy(alpha = 0.14f)
+        isActive -> color.copy(alpha = 0.12f)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val textColor = when {
@@ -545,7 +584,7 @@ private fun FavoritePersonChip(
             .clickable(onClick = onTap)
     ) {
         Row(
-            modifier = Modifier.padding(start = 10.dp, end = if (canRemove) 6.dp else 12.dp, top = 7.dp, bottom = 7.dp),
+            modifier = Modifier.padding(start = 10.dp, end = if (canRemove) 8.dp else 12.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -573,17 +612,21 @@ private fun FavoritePersonChip(
             }
             Spacer(Modifier.width(6.dp))
             Text(
-                text = person.name,
+                text = if (runningSubtotalCents != null && runningSubtotalCents > 0) {
+                    "${person.name} · ${CurrencyFormat.formatCents(runningSubtotalCents)}"
+                } else {
+                    person.name
+                },
                 color = textColor,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (isSelected || isActive) FontWeight.Bold else FontWeight.Medium
             )
             if (canRemove) {
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(5.dp))
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Remove ${person.name} from group",
-                    tint = textColor.copy(alpha = 0.8f),
+                    tint = textColor.copy(alpha = 0.85f),
                     modifier = Modifier
                         .size(16.dp)
                         .clickable(onClick = onRemove)
@@ -598,6 +641,7 @@ private fun FavoritePersonChip(
 private fun VisualBillItemRow(
     item: BillItem,
     assignees: List<Person>,
+    isAllShared: Boolean,
     onTap: () -> Unit,
     onShareAll: () -> Unit,
     onEdit: () -> Unit
@@ -605,14 +649,15 @@ private fun VisualBillItemRow(
     val primaryColor = assignees.firstOrNull()?.let { Color(it.colorHex) }
     val cardBg = when {
         assignees.isEmpty() -> MaterialTheme.colorScheme.surface
-        assignees.size == 1 -> primaryColor!!.copy(alpha = 0.11f)
+        assignees.size == 1 -> primaryColor!!.copy(alpha = 0.10f)
         else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
     }
     val borderCol = when {
-        assignees.isEmpty() -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        assignees.isEmpty() -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
         assignees.size == 1 -> primaryColor!!.copy(alpha = 0.65f)
         else -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
     }
+    val stripCol = primaryColor ?: MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -629,13 +674,13 @@ private fun VisualBillItemRow(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left color indicator strip
+            // Left status / person color indicator strip
             Box(
                 modifier = Modifier
                     .width(5.dp)
-                    .height(38.dp)
+                    .height(40.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(primaryColor ?: MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    .background(stripCol)
             )
 
             Spacer(Modifier.width(12.dp))
@@ -649,14 +694,21 @@ private fun VisualBillItemRow(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
 
                 if (assignees.isEmpty()) {
-                    Text(
-                        text = "Tap to assign",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            text = "Unassigned · tap to assign",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
                 } else {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -696,31 +748,38 @@ private fun VisualBillItemRow(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                        color = if (isAllShared) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onShareAll)
                     ) {
                         Text(
-                            text = "All",
+                            text = if (isAllShared) "All ✓" else "All",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            color = if (isAllShared) Color.White else MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    Spacer(Modifier.width(4.dp))
                     IconButton(
                         onClick = onEdit,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Edit item",
-                            modifier = Modifier.size(15.dp),
+                            contentDescription = "Edit item or pick split people",
+                            modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -856,6 +915,7 @@ private fun AddPersonDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditBillItemDialog(
     item: BillItem?,
@@ -895,16 +955,28 @@ private fun EditBillItemDialog(
 
                 if (item != null && onTogglePerson != null) {
                     Text(
-                        text = "Assigned to (tap to share):",
+                        text = "Split between (tap any to toggle):",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(activePeople, key = { it.id }) { person ->
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        activePeople.forEach { person ->
                             val selected = person.id in item.assignedPersonIds
+                            val pColor = Color(person.colorHex)
                             FilterChip(
                                 selected = selected,
                                 onClick = { onTogglePerson(person.id) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(pColor)
+                                    )
+                                },
                                 label = { Text(person.name) }
                             )
                         }

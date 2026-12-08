@@ -1,5 +1,8 @@
 package com.billsplitter.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,15 +26,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,15 +65,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.model.PersonBreakdown
 import com.billsplitter.app.model.TipSplitMode
 import com.billsplitter.app.ui.BillUiState
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
- * Tip slider, service-charge detection banner, and colorful per-person breakdown of what everyone owes.
+ * Tip slider, service-charge detection banner, explicit unassigned-item resolution,
+ * and clean per-person breakdown of what everyone owes.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -76,60 +86,135 @@ fun SplitSummaryScreen(
     onServiceChargeCentsChanged: (Int) -> Unit,
     onTipSplitModeChanged: (TipSplitMode) -> Unit,
     onSplitUnassignedEvenly: () -> Unit,
+    onGoToAssign: () -> Unit,
     buildShareText: () -> String
 ) {
     val context = LocalContext.current
     var showServiceChargeDialog by remember { mutableStateOf(false) }
+    var copiedFeedback by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedFeedback) {
+        if (copiedFeedback) {
+            delay(1800)
+            copiedFeedback = false
+        }
+    }
 
     val summary = uiState.summary
     val tipPresets = listOf(0f, 10f, 12.5f, 15f, 20f)
+    val allUnassigned = uiState.items.isNotEmpty() && summary.unassignedItems.size == uiState.items.size
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Unassigned warning card if anything was missed
+        // 1. Explicit Unassigned Items Resolution Card (zero silent shortfall)
         if (summary.unassignedItems.isNotEmpty()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFFFF3E0),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, Color(0xFFFFB74D), RoundedCornerShape(16.dp))
+                        .border(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.Warning,
+                                imageVector = Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
-                                tint = Color(0xFFE65100)
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(22.dp)
                             )
                             Spacer(Modifier.width(10.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${summary.unassignedItems.size} unassigned item(s)",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = if (allUnassigned) {
+                                        "No items assigned yet (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)})"
+                                    } else {
+                                        "${summary.unassignedItems.size} unassigned item${if (summary.unassignedItems.size == 1) "" else "s"} (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)})"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF5D2900)
+                                    color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                                 Text(
-                                    text = "${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)} not yet assigned",
+                                    text = "Not included in anyone's total below yet. Split evenly or assign them.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF7A3B00)
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
                                 )
                             }
                         }
-                        TextButton(onClick = onSplitUnassignedEvenly) {
-                            Text("Split Evenly", fontWeight = FontWeight.Bold)
+
+                        // List up to 4 unassigned items directly so nothing gets overlooked
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            summary.unassignedItems.take(4).forEach { unassigned ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "• ${unassigned.name}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    )
+                                    Text(
+                                        text = CurrencyFormat.formatCents(unassigned.priceCents),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                            if (summary.unassignedItems.size > 4) {
+                                Text(
+                                    text = "+ ${summary.unassignedItems.size - 4} more item(s)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onSplitUnassignedEvenly,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (allUnassigned) {
+                                        "Split Bill Evenly (${uiState.activePeople.size})"
+                                    } else {
+                                        "Split Evenly (${uiState.activePeople.size})"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onGoToAssign,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = "Assign",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -271,14 +356,14 @@ fun SplitSummaryScreen(
                                 onClick = { onTipSplitModeChanged(TipSplitMode.EVEN_ACROSS_EVERYONE) },
                                 shape = SegmentedButtonDefaults.itemShape(0, 2)
                             ) {
-                                Text("Evenly (${uiState.activePeople.size})")
+                                Text("Evenly (${uiState.activePeople.size})", maxLines = 1, softWrap = false)
                             }
                             SegmentedButton(
                                 selected = uiState.tipSplitMode == TipSplitMode.PROPORTIONAL_TO_ITEMS,
                                 onClick = { onTipSplitModeChanged(TipSplitMode.PROPORTIONAL_TO_ITEMS) },
                                 shape = SegmentedButtonDefaults.itemShape(1, 2)
                             ) {
-                                Text("By Item Share")
+                                Text("By Item Share", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -286,51 +371,86 @@ fun SplitSummaryScreen(
             }
         }
 
-        // 3. Per-Person Totals Header
+        // 3. Per-Person Totals Header with honest reconciliation
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "What Everybody Owes",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Total ${CurrencyFormat.formatCents(summary.grandTotalCents)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "What Everybody Owes",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (summary.unassignedItems.isEmpty()) {
+                            "Total ${CurrencyFormat.formatCents(summary.grandTotalCents)}"
+                        } else {
+                            "Bill ${CurrencyFormat.formatCents(summary.grandTotalCents)}"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (summary.unassignedItems.isNotEmpty()) {
+                    Text(
+                        text = "Assigned so far: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents)} · Remaining unassigned: ${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
 
-        // 4. Colorful Per-Person Cards
+        // 4. Clean Per-Person Cards
         items(summary.personBreakdowns, key = { it.person.id }) { breakdown ->
             PersonBreakdownCard(breakdown = breakdown)
         }
 
-        // 5. Share Totals Action
+        // 5. Copy & Share Totals Actions
         item {
-            Button(
-                onClick = {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Bill Split Summary")
-                        putExtra(Intent.EXTRA_TEXT, buildShareText())
-                    }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share Bill Split"))
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(16.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Rounded.Share, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Share What Everyone Owes", fontWeight = FontWeight.Bold)
+                FilledTonalButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("BillSplit Summary", buildShareText()))
+                        copiedFeedback = true
+                    },
+                    modifier = Modifier.height(52.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(
+                        imageVector = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy bill summary"
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (copiedFeedback) "Copied" else "Copy", fontWeight = FontWeight.SemiBold)
+                }
+
+                Button(
+                    onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Bill Split Summary")
+                            putExtra(Intent.EXTRA_TEXT, buildShareText())
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share Bill Split"))
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Share Totals", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -347,6 +467,7 @@ fun SplitSummaryScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
     val accent = Color(breakdown.person.colorHex)
@@ -357,7 +478,7 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.5.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .border(1.5.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -397,7 +518,7 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = accent.copy(alpha = 0.14f)
+                    color = accent.copy(alpha = 0.12f)
                 ) {
                     Text(
                         text = CurrencyFormat.formatCents(breakdown.totalOwedCents),
@@ -442,36 +563,57 @@ private fun PersonBreakdownCard(breakdown: PersonBreakdown) {
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (breakdown.taxShareCents > 0) {
-                    Text(
-                        text = "Tax: ${CurrencyFormat.formatCents(breakdown.taxShareCents)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (breakdown.serviceChargeShareCents > 0) {
-                    Text(
-                        text = "Service: ${CurrencyFormat.formatCents(breakdown.serviceChargeShareCents)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                if (breakdown.tipShareCents > 0) {
-                    Text(
-                        text = "Tip: ${CurrencyFormat.formatCents(breakdown.tipShareCents)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+            if (breakdown.taxShareCents > 0 || breakdown.serviceChargeShareCents > 0 || breakdown.tipShareCents > 0) {
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (breakdown.taxShareCents > 0) {
+                        MetaPill(
+                            text = "Tax ${CurrencyFormat.formatCents(breakdown.taxShareCents)}",
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (breakdown.serviceChargeShareCents > 0) {
+                        MetaPill(
+                            text = "Service ${CurrencyFormat.formatCents(breakdown.serviceChargeShareCents)}",
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                    if (breakdown.tipShareCents > 0) {
+                        MetaPill(
+                            text = "Tip ${CurrencyFormat.formatCents(breakdown.tipShareCents)}",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MetaPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = containerColor
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+        )
     }
 }
 

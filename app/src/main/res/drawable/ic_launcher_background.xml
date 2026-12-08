@@ -6,29 +6,29 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Warm sunset coral-orange gradient matching BillSplit primary palette -->
+    <!-- Modern emerald-teal to deep indigo-teal gradient -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="12"
+                android:startX="10"
                 android:startY="8"
                 android:endX="98"
                 android:endY="102"
                 android:type="linear">
-                <item android:color="#FF8A3D" android:offset="0.0" />
-                <item android:color="#F4511E" android:offset="0.55" />
-                <item android:color="#C62828" android:offset="1.0" />
+                <item android:color="#14B8A6" android:offset="0.0" />
+                <item android:color="#0F766E" android:offset="0.55" />
+                <item android:color="#1E3A5F" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Subtle warm radial glow in top-left for depth -->
+    <!-- Subtle top-left specular highlight -->
     <path
-        android:fillColor="#22FFFFFF"
+        android:fillColor="#20FFFFFF"
         android:pathData="M0,0 L76,0 A76,76 0 0,1 0,76 Z" />
 
-    <!-- Subtle deep warm accent curve in bottom-right -->
+    <!-- Subtle deep slate depth curve in bottom-right -->
     <path
-        android:fillColor="#1F4E0E00"
+        android:fillColor="#240B172A"
         android:pathData="M108,108 L40,108 A68,68 0 0,1 108,40 Z" />
 </vector>

@@ -54,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import java.io.File
 
 /**
@@ -99,6 +102,14 @@ fun CameraCaptureScreen(
     var torchEnabled by remember { mutableStateOf(false) }
     var showSampleMenu by remember { mutableStateOf(false) }
     var captureError by remember { mutableStateOf<String?>(null) }
+    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
+
+    LaunchedEffect(focusTapOffset) {
+        if (focusTapOffset != null) {
+            delay(900)
+            focusTapOffset = null
+        }
+    }
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     val imageCapture = remember {
@@ -122,7 +133,7 @@ fun CameraCaptureScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0E141B))
+            .background(Color(0xFF0B1120))
     ) {
         if (hasCameraPermission) {
             // Crisp, full-screen live CameraX preview with tap-to-focus (helpful on S24 Ultra 200MP sensor)
@@ -138,6 +149,7 @@ fun CameraCaptureScreen(
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                         setOnTouchListener { view, event ->
                             if (event.action == MotionEvent.ACTION_UP) {
+                                focusTapOffset = Offset(event.x, event.y)
                                 val point = meteringPointFactory.createPoint(event.x, event.y)
                                 val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
                                     .setAutoCancelDuration(3, TimeUnit.SECONDS)
@@ -171,6 +183,18 @@ fun CameraCaptureScreen(
                     previewView
                 }
             )
+
+            // Brief crisp teal reticle feedback when user taps to focus
+            focusTapOffset?.let { pt ->
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = Color(0xFF2DD4BF),
+                        radius = 30.dp.toPx(),
+                        center = pt,
+                        style = Stroke(width = 2.5.dp.toPx())
+                    )
+                }
+            }
 
             DisposableEffect(torchEnabled, cameraRef) {
                 val cam = cameraRef
@@ -289,14 +313,14 @@ fun CameraCaptureScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (hasCameraPermission) {
                     Surface(
-                        color = if (torchEnabled) Color(0xFFFFC107) else Color(0xAA111827),
+                        color = if (torchEnabled) Color(0xFF2DD4BF) else Color(0xAA0F172A),
                         shape = CircleShape
                     ) {
                         IconButton(onClick = { torchEnabled = !torchEnabled }) {
                             Icon(
                                 imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
                                 contentDescription = "Toggle flash",
-                                tint = if (torchEnabled) Color.Black else Color.White
+                                tint = if (torchEnabled) Color(0xFF042F2E) else Color.White
                             )
                         }
                     }
@@ -304,7 +328,7 @@ fun CameraCaptureScreen(
 
                 Box {
                     Surface(
-                        color = Color(0xCC1E293B),
+                        color = Color(0xCC0F172A),
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier.clickable { showSampleMenu = true }
                     ) {
@@ -315,7 +339,7 @@ fun CameraCaptureScreen(
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = null,
-                                tint = Color(0xFFFFD54F),
+                                tint = Color(0xFF5EEAD4),
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
@@ -353,11 +377,11 @@ fun CameraCaptureScreen(
         val banner = captureError ?: scanMessage
         if (banner != null && !isScanning) {
             Surface(
-                color = Color(0xDD1E293B),
+                color = Color(0xDD0F172A),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 20.dp, end = 20.dp, bottom = 112.dp)
+                    .padding(start = 20.dp, end = 20.dp, bottom = 116.dp)
             ) {
                 Text(
                     text = banner,
@@ -374,7 +398,7 @@ fun CameraCaptureScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .background(Color(0x990B1016))
+                .background(Color(0xB30B1120))
                 .padding(horizontal = 24.dp, vertical = 18.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -389,9 +413,9 @@ fun CameraCaptureScreen(
                 }
             ) {
                 Surface(
-                    color = Color(0x33FFFFFF),
+                    color = Color(0x2EFFFFFF),
                     shape = CircleShape,
-                    modifier = Modifier.size(46.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -411,10 +435,10 @@ fun CameraCaptureScreen(
                 modifier = Modifier
                     .size(76.dp)
                     .clip(CircleShape)
-                    .border(4.dp, Color.White, CircleShape)
+                    .border(3.5.dp, Color.White, CircleShape)
                     .padding(6.dp)
                     .clip(CircleShape)
-                    .background(if (isScanning) Color.Gray else Color(0xFFFF6D3B))
+                    .background(if (isScanning) Color(0xFF64748B) else Color(0xFF14B8A6))
                     .clickable(enabled = hasCameraPermission && !isScanning) {
                         captureError = null
                         val outFile = File(context.cacheDir, "bill_${System.currentTimeMillis()}.jpg")

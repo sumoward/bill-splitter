@@ -86,11 +86,37 @@ fun BillSplitterApp(
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Text(
-                            text = "Swipe left / right",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
+                        val unassignedCount = uiState.summary.unassignedItems.size
+                        val statusText = when {
+                            uiState.items.isEmpty() -> "Snap or try demo"
+                            unassignedCount == 0 -> "${uiState.items.size} items · All assigned"
+                            else -> "$unassignedCount of ${uiState.items.size} unassigned"
+                        }
+                        val statusBg = when {
+                            uiState.items.isEmpty() -> MaterialTheme.colorScheme.surfaceVariant
+                            unassignedCount == 0 -> MaterialTheme.colorScheme.tertiaryContainer
+                            else -> MaterialTheme.colorScheme.errorContainer
+                        }
+                        val statusFg = when {
+                            uiState.items.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
+                            unassignedCount == 0 -> MaterialTheme.colorScheme.onTertiaryContainer
+                            else -> MaterialTheme.colorScheme.onErrorContainer
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = statusBg
+                        ) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     Row(
@@ -156,7 +182,7 @@ fun BillSplitterApp(
                     onPersonChipTapped = viewModel::onPersonChipTapped,
                     onRemovePersonFromGroup = viewModel::removePersonFromActiveGroup,
                     onAddFavoritePerson = viewModel::addFavoritePerson,
-                    onToggleMultiTapShare = viewModel::toggleMultiTapShareMode,
+                    onSetMultiTapShareMode = viewModel::setMultiTapShareMode,
                     onItemTapped = viewModel::onItemTapped,
                     onShareItemWithEveryone = viewModel::shareItemWithEveryone,
                     onTogglePersonOnItem = viewModel::togglePersonOnItem,
@@ -176,6 +202,7 @@ fun BillSplitterApp(
                     onServiceChargeCentsChanged = viewModel::setServiceChargeCents,
                     onTipSplitModeChanged = viewModel::setTipSplitMode,
                     onSplitUnassignedEvenly = viewModel::assignAllUnassignedEvenly,
+                    onGoToAssign = { slideTo(1) },
                     buildShareText = viewModel::buildShareableSummaryText
                 )
             }

@@ -18,8 +18,13 @@ class FavoritesStore(context: Context) {
             if (parts.size < 3) return@mapNotNull null
             val id = parts[0]
             val name = parts[1]
-            val color = parts[2].toLongOrNull() ?: PersonPalette.colors.first()
-            Person(id = id, name = name, colorHex = color, isFavorite = true)
+            val storedColor = parts[2].toLongOrNull() ?: PersonPalette.colors.first()
+            val migratedColor = when (storedColor) {
+                0xFFE65100L -> PersonPalette.colors[0] // Legacy orange -> Deep Teal
+                0xFFEF6C00L -> PersonPalette.colors[6] // Legacy amber -> Cool Slate
+                else -> storedColor
+            }
+            Person(id = id, name = name, colorHex = migratedColor, isFavorite = true)
         }
         return parsed.ifEmpty { PersonPalette.defaultFavorites }
     }

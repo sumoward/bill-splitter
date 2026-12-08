@@ -254,6 +254,10 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(multiTapShareMode = !it.multiTapShareMode) }
     }
 
+    fun setMultiTapShareMode(enabled: Boolean) {
+        _uiState.update { it.copy(multiTapShareMode = enabled) }
+    }
+
     /**
      * Tapping an item on the visual bill:
      * - Standard mode: 1 tap assigns the item exclusively to the selected person (or unassigns if already theirs).
@@ -396,7 +400,17 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                 }
             }
             appendLine("-------------------------")
-            appendLine("Grand Total: ${CurrencyFormat.formatCents(summary.grandTotalCents)}")
+            if (summary.unassignedItems.isNotEmpty()) {
+                val names = summary.unassignedItems.joinToString(", ") { it.name }
+                appendLine(
+                    "Unassigned (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents)}): $names"
+                )
+                appendLine(
+                    "Assigned Total: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents)} / Full Bill: ${CurrencyFormat.formatCents(summary.grandTotalCents)}"
+                )
+            } else {
+                appendLine("Grand Total: ${CurrencyFormat.formatCents(summary.grandTotalCents)}")
+            }
             if (summary.serviceChargeCents > 0) {
                 appendLine("(Includes ${CurrencyFormat.formatCents(summary.serviceChargeCents)} service charge)")
             } else if (summary.additionalTipCents > 0) {

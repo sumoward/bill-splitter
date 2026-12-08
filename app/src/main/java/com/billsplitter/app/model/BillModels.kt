@@ -77,18 +77,21 @@ data class SplitSummary(
     val additionalTipCents: Int,
     val tipPercent: Float,
     val grandTotalCents: Int
-)
+) {
+    val totalAssignedOwedCents: Int
+        get() = personBreakdowns.sumOf { it.totalOwedCents }
+}
 
 object PersonPalette {
     val colors = listOf(
-        0xFFE65100L, // Warm Coral Orange (Me)
-        0xFF1565C0L, // Ocean Blue (Brian)
-        0xFF2E7D32L, // Emerald Green (Lexi)
-        0xFF7B1FA2L, // Royal Plum (Denise)
-        0xFF00838FL, // Deep Teal (Sam)
-        0xFFC2185BL, // Berry Rose (Jordan)
-        0xFFEF6C00L, // Amber
-        0xFF3949ABL  // Indigo
+        0xFF0F766EL, // Deep Teal (Me)
+        0xFF4F46E5L, // Indigo (Brian)
+        0xFF059669L, // Emerald (Lexi)
+        0xFF9333EAL, // Royal Violet (Denise)
+        0xFF0284C7L, // Sky Blue (Sam)
+        0xFFDB2777L, // Berry Pink (Jordan)
+        0xFF475569L, // Cool Slate
+        0xFF0891B2L  // Cyan
     )
 
     val defaultFavorites = listOf(

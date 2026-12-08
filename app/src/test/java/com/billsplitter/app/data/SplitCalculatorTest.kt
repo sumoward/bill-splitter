@@ -92,4 +92,27 @@ class SplitCalculatorTest {
         val sumOwed = summary.personBreakdowns.sumOf { it.totalOwedCents }
         assertEquals(1100, sumOwed)
     }
+
+    @Test
+    fun `tracks unassigned items transparently without silently inflating individual totals`() {
+        val items = listOf(
+            BillItem(name = "Salmon", priceCents = 2400, assignedPersonIds = setOf(me.id)),
+            BillItem(name = "Shared Fries", priceCents = 1000, assignedPersonIds = emptySet())
+        )
+
+        val summary = SplitCalculator.calculate(
+            items = items,
+            activePeople = listOf(me, brian),
+            serviceChargeCents = 0,
+            tipPercent = 10f,
+            tipSplitMode = TipSplitMode.EVEN_ACROSS_EVERYONE
+        )
+
+        assertEquals(1, summary.unassignedItems.size)
+        assertEquals(1000, summary.unassignedSubtotalCents)
+        // Subtotal $34.00 + 10% tip ($3.40) = $37.40 grand total; $10.00 remains unassigned
+        assertEquals(3740, summary.grandTotalCents)
+        assertEquals(2740, summary.totalAssignedOwedCents)
+        assertEquals(summary.grandTotalCents, summary.totalAssignedOwedCents + summary.unassignedSubtotalCents)
+    }
 }
