@@ -100,7 +100,6 @@ import com.billsplitter.app.model.SampleBill
 import com.billsplitter.app.model.SampleReceipts
 import com.billsplitter.app.ui.BillUiState
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Interactive visual bill display:
@@ -1413,7 +1412,7 @@ private fun EditBillItemDialog(
     var name by remember(item?.id) { mutableStateOf(item?.name ?: "") }
     var priceText by remember(item?.id) {
         mutableStateOf(
-            if (item != null) "%.2f".format(item.priceCents / 100.0) else ""
+            item?.let { CurrencyFormat.decimalCents(it.priceCents) }.orEmpty()
         )
     }
     var qtyText by remember(item?.id) { mutableStateOf((item?.quantity ?: 1).toString()) }
@@ -1549,7 +1548,7 @@ private fun EditBillItemDialog(
             }
         },
         confirmButton = {
-            val parsedCents = ((priceText.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100.0).roundToInt()
+            val parsedCents = CurrencyFormat.parseCents(priceText) ?: 0
             val parsedQty = (qtyText.toIntOrNull() ?: 1).coerceIn(1, 20)
             Button(
                 onClick = { onSave(name, parsedCents, parsedQty) },

@@ -92,9 +92,11 @@ object ReceiptOcrScanner {
     private fun decodeOrientedBitmapFromUri(context: Context, uri: Uri): Bitmap? {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { stream ->
+        val boundsStream = resolver.openInputStream(uri) ?: return null
+        boundsStream.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: return null
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         val decodeOptions = BitmapFactory.Options().apply {
             inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight)

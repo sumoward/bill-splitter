@@ -466,6 +466,7 @@ fun CameraCaptureScreen(
                                 }
 
                                 override fun onError(exception: ImageCaptureException) {
+                                    outFile.delete()
                                     captureError = "Capture failed: ${exception.localizedMessage}"
                                 }
                             }
