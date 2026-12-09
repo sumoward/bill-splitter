@@ -1,33 +1,37 @@
-# BillSplit â€” Android Prototype
+# BillSplit for Android
 
-A native Kotlin + Jetpack Compose Android prototype for snapping a photo of a restaurant bill, tapping individual items to assign them to people, and splitting totals with smart service-charge & tip calculation.
+BillSplit helps a group split a restaurant bill: photograph or import a receipt, check the recognized items, assign them to diners, then review and share the split. You can also enter items manually or try a built-in demo without a camera.
 
-## Features Implemented
-- **Crisp Bill Capture (`CameraCaptureScreen`)**: Full-clarity CameraX live viewfinder with clean corner alignment brackets (no dark overlay over the bill), flash toggle for dimly lit restaurants, gallery photo import, and built-in demo receipts.
-- **On-Device Bill Parsing (`ReceiptOcrScanner` & `ReceiptParser`)**: Uses Google ML Kit Text Recognition (offline, no API key required) to pair left-aligned item names with right-aligned prices, extract quantities, and automatically detect service charges / gratuities.
-- **Tap-to-Assign Visual Bill (`AssignItemsScreen`)**:
-  - Defaults to a **2-Person** split with a one-tap **3+ Group** mode for outings with 3â€“4+ friends.
-  - Persistent editable **Favorites** preloaded with **Me, Brian, Lexi, Denise, Sam, Jordan** plus a quick **+ Add** button.
-  - Tap a person chip, then tap items on the bill to assign them (with a one-tap **All** button for shared dishes, **Share Tap** mode for multi-person dishes, and inline edit/add/delete).
-  - Collapsible preview of the captured bill photo right above the parsed list for quick visual verification.
-- **Smart Tip & Service Charge (`SplitSummaryScreen`)**:
-  - If a **service charge** is detected on the bill, extra tip automatically defaults to **0%**.
-  - If **no service charge** is present, defaults to a **10% tip divided across everyone**.
-  - Left/right swipe navigation across stages (`1. Snap` â†” `2. Assign` â†” `3. Split`) and a smooth left/right **Tip Slider** (0%â€“30%) with quick preset chips.
-  - Colorful per-person cards showing what everyone owes and one-tap **Share** via Android's share sheet.
+## How it works
 
-## Running the Project
-1. Install **Android Studio** (or the **Android CLI** plugin) with JDK 17 and Android SDK 35.
-2. Open `C:\Users\sumow\PycharmProjects\bill-splitter` in Android Studio and let Gradle sync.
-3. Run the `app` configuration on a physical Android device (recommended for live camera capture) or an Android emulator (use the **Demo** menu in the top-right of the camera screen to test both the no-service-charge and 12.5% service-charge sample bills immediately).
-4. Run unit tests for receipt parsing and split math:
-   ```bash
-   ./gradlew testDebugUnitTest
-   ```
+1. **Snap:** Take a picture with CameraX or choose a photo. The bundled ML Kit recognizer processes the image on-device, with no API key. Review the results: OCR can misread prices, miss charges, or confuse a line item with a subtotal.
+2. **Assign:** Choose diners from your favorites. Assign an item to one person, share it evenly or by weight, or split an item by quantity. Edit or add any missed items.
+3. **Split:** Check tax, discounts, service charges, tip, and each person's total. Extra tip defaults to 10% of the discounted item subtotal, or 0% when a service charge is present. Tax and discounts are proportional; service charge and tip can be even or proportional. Proportional calculations reserve a share for items that haven't been assigned. Check the remaining amount before requesting payments.
 
-## Samsung Galaxy S24 Series Compatibility
-- **Emulator**: Configured for **Samsung Galaxy S24 Ultra** (`BillSplit_Galaxy_S24_Ultra` — 6.8" QHD+ `1440x3120` @ `560dpi`, Android 15 / API 35), with additional AVD hardware profiles for **Galaxy S24**, **Galaxy S24+**, and **Galaxy S24 FE**.
-- **200MP / 50MP Camera & Gallery Support**: Gallery and camera imports automatically downsample (`<= 2048px`) and apply EXIF orientation before on-device ML Kit OCR, preventing OOM errors and rotated previews on S24 Ultra (200MP) and S24 / S24+ / S24 FE (50MP) photos. Includes tap-to-focus for close-up receipts.
-- **One UI & Multi-Size Layout**: Explicit light system bar styling for One UI Dark Mode, display cutout padding for the Infinity-O punch-hole camera, responsive `FlowRow` wrapping from compact Galaxy S24 (6.2") to S24 Ultra (6.8"), 64-bit `arm64-v8a` native libraries, predictive back, and Multi-Window / DeX resizeable activity support.
+Save a split to local history, track who paid, or share an image or text through Android's share sheet. Payment links open an external provider; BillSplit does not transfer money or confirm that a payment cleared.
 
+## Build and run
 
+- Android Studio with **JDK 17**, **Android SDK Platform 35**, and **Build Tools 34.0.0**. The included Gradle wrapper downloads Gradle 8.10.2.
+- Android **8.0 (API 26)** or newer. Use a device with a camera to test live capture, or use **Demo** in the Snap tab on an emulator.
+
+Clone this repository, open its root in Android Studio, sync Gradle, and run the `app` configuration. For command-line builds, set `ANDROID_HOME` to the SDK directory or let Android Studio create the untracked `local.properties`.
+
+```sh
+./gradlew testDebugUnitTest assembleDebug lint
+```
+
+On Windows, use `gradlew.bat` instead of `./gradlew`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The optional `Launch-BillSplit.bat` is a machine-specific launcher for an **already installed** app; it needs an existing `BillSplit_Galaxy_S24_Ultra` AVD and local IDE/SDK paths. It is not needed for a normal build or run.
+
+## Project layout and checks
+
+- `app/src/main/java/com/billsplitter/app/ui` — Compose screens and the view model that coordinates scanning, assignment, and history.
+- `app/src/main/java/com/billsplitter/app/data` — OCR, receipt parser, split calculator, local persistence, and PNG sharing.
+- `app/src/main/java/com/billsplitter/app/model` — bill, item, diner, and summary models. Amounts are represented in integer cents; there is no exchange-rate conversion.
+- `app/src/test` — JVM tests for receipt parsing, split math, money input, and payment links. GitHub Actions runs these tests, assembles the debug APK, and runs Android lint.
+
+To smoke-test on Android, load a demo bill, assign items to two diners, compare the assigned and full totals, and share a summary. On a camera-capable device, check both a new capture and a photo selected from the gallery.
+
+## Privacy
+
+Favorites, settings, payment information, and up to 30 saved bills are stored in app-private preferences, excluded from Android backup and transfer. Imported images are read through Android's photo picker. New camera captures are temporary, and the original capture file is removed after scanning. Shared PNGs are created in the app cache and exposed to the chosen share target through a read-only content URI.
