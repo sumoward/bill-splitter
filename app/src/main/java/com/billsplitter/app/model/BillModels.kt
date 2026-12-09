@@ -142,6 +142,8 @@ data class SplitSummary(
 ) {
     val totalAssignedOwedCents: Int
         get() = personBreakdowns.sumOf { it.totalOwedCents }
+    val remainingOwedCents: Int
+        get() = grandTotalCents - totalAssignedOwedCents
 }
 
 object PersonPalette {
@@ -167,6 +169,19 @@ object PersonPalette {
 }
 
 object CurrencyFormat {
+    private val decimalAmount = Regex("""(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)""")
+
+    fun parseCents(text: String): Int? {
+        val amount = text.trim()
+        if (!decimalAmount.matches(amount)) return null
+        return runCatching {
+            amount.replace(',', '.').toBigDecimal().movePointRight(2)
+                .setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+        }.getOrNull()
+    }
+
+    fun decimalCents(cents: Int): String = cents.toBigDecimal().movePointLeft(2).toPlainString()
+
     fun formatCents(cents: Int, symbol: String = "$"): String {
         val negative = cents < 0
         val absCents = kotlin.math.abs(cents)

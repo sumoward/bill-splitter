@@ -77,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.billsplitter.app.data.PaymentLinks
 import com.billsplitter.app.data.SummaryImageRenderer
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.model.PaymentInfo
@@ -541,7 +542,7 @@ fun SplitSummaryScreen(
                 }
                 if (summary.unassignedItems.isNotEmpty()) {
                     Text(
-                        text = "Assigned so far: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents, sym)} · Remaining unassigned: ${CurrencyFormat.formatCents(summary.unassignedSubtotalCents, sym)}",
+                        text = "Assigned so far: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents, sym)} · Remaining unassigned: ${CurrencyFormat.formatCents(summary.remainingOwedCents, sym)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -1035,7 +1036,7 @@ private fun AmountEditDialog(
     onSave: (Int) -> Unit
 ) {
     var text by remember {
-        mutableStateOf(if (currentCents > 0) "%.2f".format(currentCents / 100.0) else "")
+        mutableStateOf(if (currentCents > 0) CurrencyFormat.decimalCents(currentCents) else "")
     }
 
     AlertDialog(
@@ -1065,8 +1066,8 @@ private fun AmountEditDialog(
                             FilterChip(
                                 selected = false,
                                 onClick = {
-                                    val calc = ((baseSubtotalCents * pct) / 100.0).roundToInt()
-                                    text = "%.2f".format(calc / 100.0)
+                                    val calc = ((baseSubtotalCents.toLong() * pct + 50) / 100).toInt()
+                                    text = CurrencyFormat.decimalCents(calc)
                                 },
                                 label = { Text("$pct% off") }
                             )
@@ -1076,8 +1077,8 @@ private fun AmountEditDialog(
             }
         },
         confirmButton = {
-            val cents = ((text.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100.0).roundToInt().coerceAtLeast(0)
-            Button(onClick = { onSave(cents) }) {
+            val cents = if (text.isBlank()) 0 else CurrencyFormat.parseCents(text)
+            Button(onClick = { cents?.let(onSave) }, enabled = cents != null) {
                 Text("Apply")
             }
         },
@@ -1114,6 +1115,7 @@ private fun PaymentRequestDialog(
                 if (paymentInfo.venmoHandle.isNotBlank()) {
                     Button(
                         onClick = { onOpenLink("venmo") },
+                        enabled = PaymentLinks.acceptsHandle(paymentInfo.venmoHandle),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -1123,6 +1125,7 @@ private fun PaymentRequestDialog(
                 if (paymentInfo.paypalHandle.isNotBlank()) {
                     Button(
                         onClick = { onOpenLink("paypal") },
+                        enabled = PaymentLinks.acceptsHandle(paymentInfo.paypalHandle),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -1132,6 +1135,7 @@ private fun PaymentRequestDialog(
                 if (paymentInfo.cashAppHandle.isNotBlank()) {
                     Button(
                         onClick = { onOpenLink("cashapp") },
+                        enabled = PaymentLinks.acceptsHandle(paymentInfo.cashAppHandle),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -1149,12 +1153,14 @@ private fun PaymentRequestDialog(
                     Text("Send Itemized Text Request")
                 }
 
-                if (!paymentInfo.hasAny) {
+                val hasInvalidHandle = listOf(paymentInfo.venmoHandle, paymentInfo.paypalHandle, paymentInfo.cashAppHandle)
+                    .any { it.isNotBlank() && !PaymentLinks.acceptsHandle(it) }
+                if (!paymentInfo.hasAny || hasInvalidHandle) {
                     TextButton(
                         onClick = onConfigureHandles,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Add Venmo / PayPal / Cash App handles in Settings")
+                        Text(if (hasInvalidHandle) "Fix payment handles in Settings" else "Add payment handles in Settings")
                     }
                 }
             }

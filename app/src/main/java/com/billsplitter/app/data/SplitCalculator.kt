@@ -6,7 +6,7 @@ import com.billsplitter.app.model.Person
 import com.billsplitter.app.model.PersonBreakdown
 import com.billsplitter.app.model.SplitSummary
 import com.billsplitter.app.model.TipSplitMode
-import kotlin.math.roundToInt
+import java.math.RoundingMode
 
 /**
  * Computes penny-accurate per-person bill splits, enforcing the default tip rules:
@@ -30,7 +30,6 @@ object SplitCalculator {
         tipPercent: Float = defaultTipPercent(serviceChargeCents > 0),
         tipSplitMode: TipSplitMode = TipSplitMode.EVEN_ACROSS_EVERYONE
     ): SplitSummary {
-        val activeIds = activePeople.map { it.id }.toSet()
         val billItemsSubtotalCents = items.sumOf { it.priceCents }
         val effectiveDiscount = discountCents.coerceIn(0, billItemsSubtotalCents)
 
@@ -38,7 +37,7 @@ object SplitCalculator {
         val unassignedItems = mutableListOf<BillItem>()
 
         for (item in items) {
-            val validAssignees = activePeople.filter { it.id in item.assignedPersonIds && it.id in activeIds }
+            val validAssignees = activePeople.filter { it.id in item.assignedPersonIds }
             if (validAssignees.isEmpty()) {
                 unassignedItems.add(item)
             } else {
@@ -66,32 +65,45 @@ object SplitCalculator {
         val perPersonItemSubtotals = activePeople.map { person ->
             assignedMap[person.id]?.sumOf { it.shareCents } ?: 0
         }
+        val unassignedSubtotal = unassignedItems.sumOf { it.priceCents }
+        val proportionalWeights = if (unassignedSubtotal > 0) {
+            perPersonItemSubtotals + unassignedSubtotal
+        } else {
+            perPersonItemSubtotals
+        }
 
         val discountShares = distributeExtra(
             totalExtraCents = effectiveDiscount,
-            weights = perPersonItemSubtotals,
+            weights = proportionalWeights,
             evenOnly = false
         )
 
         val netBillSubtotal = (billItemsSubtotalCents - effectiveDiscount).coerceAtLeast(0)
-        val additionalTipCents = ((netBillSubtotal * tipPercent) / 100.0).roundToInt().coerceAtLeast(0)
+        val effectiveTipPercent = tipPercent.takeIf { it.isFinite() && it > 0f } ?: 0f
+        val additionalTipCents = netBillSubtotal.toBigDecimal()
+            .multiply(effectiveTipPercent.toBigDecimal())
+            .movePointLeft(2)
+            .setScale(0, RoundingMode.HALF_UP)
+            .coerceAtMost(Int.MAX_VALUE.toBigDecimal())
+            .toInt()
 
         val taxShares = distributeExtra(
             totalExtraCents = taxCents.coerceAtLeast(0),
-            weights = perPersonItemSubtotals,
+            weights = proportionalWeights,
             evenOnly = false
         )
 
         val evenTipAndService = tipSplitMode == TipSplitMode.EVEN_ACROSS_EVERYONE
+        val tipAndServiceWeights = if (evenTipAndService) perPersonItemSubtotals else proportionalWeights
         val serviceShares = distributeExtra(
             totalExtraCents = serviceChargeCents.coerceAtLeast(0),
-            weights = perPersonItemSubtotals,
+            weights = tipAndServiceWeights,
             evenOnly = evenTipAndService
         )
 
         val tipShares = distributeExtra(
             totalExtraCents = additionalTipCents,
-            weights = perPersonItemSubtotals,
+            weights = tipAndServiceWeights,
             evenOnly = evenTipAndService
         )
 
@@ -113,7 +125,6 @@ object SplitCalculator {
             )
         }
 
-        val unassignedSubtotal = unassignedItems.sumOf { it.priceCents }
         val grandTotal = netBillSubtotal + taxCents.coerceAtLeast(0) +
             serviceChargeCents.coerceAtLeast(0) + additionalTipCents
 
@@ -126,7 +137,7 @@ object SplitCalculator {
             taxCents = taxCents.coerceAtLeast(0),
             serviceChargeCents = serviceChargeCents.coerceAtLeast(0),
             additionalTipCents = additionalTipCents,
-            tipPercent = tipPercent,
+            tipPercent = effectiveTipPercent,
             grandTotalCents = grandTotal
         )
     }
@@ -154,18 +165,18 @@ object SplitCalculator {
         if (count == 0) return emptyList()
         if (totalExtraCents <= 0) return List(count) { 0 }
 
-        val weightSum = weights.sum()
+        val weightSum = weights.sumOf { it.toLong() }
         if (evenOnly || weightSum <= 0) {
             return splitEvenlyCents(totalExtraCents, count)
         }
 
-        val exactShares = weights.map { (totalExtraCents.toDouble() * it) / weightSum.toDouble() }
-        val floors = exactShares.map { kotlin.math.floor(it).toInt() }.toMutableList()
-        var remainder = totalExtraCents - floors.sum()
+        val numerators = weights.map { totalExtraCents.toLong() * it }
+        val floors = numerators.map { (it / weightSum).toInt() }.toMutableList()
+        val remainder = totalExtraCents - floors.sum()
 
-        val orderByFraction = exactShares.indices.sortedByDescending { exactShares[it] - floors[it] }
-        for (i in 0 until remainder) {
-            floors[orderByFraction[i % count]] += 1
+        val orderByFraction = numerators.indices.sortedByDescending { numerators[it] % weightSum }
+        for (index in orderByFraction.take(remainder)) {
+            floors[index] += 1
         }
         return floors
     }

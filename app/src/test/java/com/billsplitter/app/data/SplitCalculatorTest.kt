@@ -170,4 +170,49 @@ class SplitCalculatorTest {
         assertEquals(500, byId[brian.id]!!.discountShareCents)
         assertEquals(1800, byId[brian.id]!!.totalOwedCents)
     }
+
+    @Test
+    fun `reserves proportional adjustments for unassigned items`() {
+        val summary = SplitCalculator.calculate(
+            items = listOf(
+                BillItem(name = "Starter", priceCents = 200, assignedPersonIds = setOf(me.id)),
+                BillItem(name = "Main", priceCents = 800)
+            ),
+            activePeople = listOf(me, brian),
+            discountCents = 500,
+            taxCents = 100,
+            serviceChargeCents = 50,
+            tipPercent = 10f,
+            tipSplitMode = TipSplitMode.PROPORTIONAL_TO_ITEMS
+        )
+
+        val first = summary.personBreakdowns.first()
+        assertEquals(100, first.discountShareCents)
+        assertEquals(20, first.taxShareCents)
+        assertEquals(10, first.serviceChargeShareCents)
+        assertEquals(10, first.tipShareCents)
+        assertEquals(140, summary.totalAssignedOwedCents)
+        assertEquals(560, summary.remainingOwedCents)
+        assertEquals(800, summary.unassignedSubtotalCents)
+        assertEquals(700, summary.grandTotalCents)
+    }
+
+    @Test
+    fun `rounds a half cent of tip up`() {
+        val summary = SplitCalculator.calculate(
+            items = listOf(BillItem(name = "Item", priceCents = 100, assignedPersonIds = setOf(me.id))),
+            activePeople = listOf(me),
+            tipPercent = 7.5f
+        )
+        assertEquals(8, summary.additionalTipCents)
+        assertEquals(108, summary.totalAssignedOwedCents)
+    }
+
+    @Test
+    fun `distributes a single cent to the greatest weight even when weights exceed an Int`() {
+        assertEquals(
+            listOf(0, 1),
+            SplitCalculator.distributeExtra(1, listOf(Int.MAX_VALUE - 1, Int.MAX_VALUE), false)
+        )
+    }
 }

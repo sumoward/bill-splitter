@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.billsplitter.app.data.BillHistoryStore
 import com.billsplitter.app.data.FavoritesStore
+import com.billsplitter.app.data.PaymentLinks
 import com.billsplitter.app.data.ReceiptOcrScanner
 import com.billsplitter.app.data.ReceiptParser
 import com.billsplitter.app.data.SettingsStore
@@ -31,7 +32,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
-import java.net.URLEncoder
 import java.util.UUID
 import kotlin.math.abs
 
@@ -165,7 +165,11 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             _uiState.update { it.copy(isScanning = true, scanMessage = null) }
             runCatching {
-                ReceiptOcrScanner.scanFromFile(file)
+                try {
+                    ReceiptOcrScanner.scanFromFile(file)
+                } finally {
+                    file.delete()
+                }
             }.onSuccess { result ->
                 applyParsedReceipt(result.parsedReceipt, result.previewBitmap, fallbackTitle = "Scanned Bill")
                 onComplete()
@@ -812,16 +816,10 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                 }
                 appendLine("Items: $itemsList")
             }
-            val amountDecimal = "%.2f".format(breakdown.totalOwedCents / 100.0)
-            val noteEncoded = URLEncoder.encode(state.billTitle, "UTF-8")
-            if (info.venmoHandle.isNotBlank()) {
-                appendLine("Venmo: https://venmo.com/${info.venmoHandle}?txn=pay&amount=$amountDecimal&note=$noteEncoded")
-            }
-            if (info.paypalHandle.isNotBlank()) {
-                appendLine("PayPal: https://paypal.me/${info.paypalHandle}/$amountDecimal")
-            }
-            if (info.cashAppHandle.isNotBlank()) {
-                appendLine("Cash App: https://cash.app/\$${info.cashAppHandle}/$amountDecimal")
+            for ((provider, label) in listOf("venmo" to "Venmo", "paypal" to "PayPal", "cashapp" to "Cash App")) {
+                PaymentLinks.build(provider, info, breakdown.totalOwedCents, state.billTitle)?.let {
+                    appendLine("$label: $it")
+                }
             }
             if (info.bankNote.isNotBlank()) {
                 appendLine("Pay details: ${info.bankNote}")
@@ -830,21 +828,8 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun buildPaymentUrl(provider: String, breakdown: PersonBreakdown): String? {
-        val info = _uiState.value.paymentInfo
-        val amountDecimal = "%.2f".format(breakdown.totalOwedCents / 100.0)
-        val noteEncoded = URLEncoder.encode(_uiState.value.billTitle, "UTF-8")
-        return when (provider) {
-            "venmo" -> info.venmoHandle.takeIf { it.isNotBlank() }?.let {
-                "https://venmo.com/$it?txn=pay&amount=$amountDecimal&note=$noteEncoded"
-            }
-            "paypal" -> info.paypalHandle.takeIf { it.isNotBlank() }?.let {
-                "https://paypal.me/$it/$amountDecimal"
-            }
-            "cashapp" -> info.cashAppHandle.takeIf { it.isNotBlank() }?.let {
-                "https://cash.app/\$$it/$amountDecimal"
-            }
-            else -> null
-        }
+        val state = _uiState.value
+        return PaymentLinks.build(provider, state.paymentInfo, breakdown.totalOwedCents, state.billTitle)
     }
 
     fun buildShareableSummaryText(): String {
@@ -896,7 +881,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                     "Unassigned (${CurrencyFormat.formatCents(summary.unassignedSubtotalCents, sym)}): $names"
                 )
                 appendLine(
-                    "Assigned Total: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents, sym)} / Full Bill: ${CurrencyFormat.formatCents(summary.grandTotalCents, sym)}"
+                    "Assigned: ${CurrencyFormat.formatCents(summary.totalAssignedOwedCents, sym)} / Remaining: ${CurrencyFormat.formatCents(summary.remainingOwedCents, sym)} / Full Bill: ${CurrencyFormat.formatCents(summary.grandTotalCents, sym)}"
                 )
             } else {
                 appendLine("Grand Total: ${CurrencyFormat.formatCents(summary.grandTotalCents, sym)}")
