@@ -98,6 +98,14 @@ data class BillUiState(
         }
 }
 
+internal fun BillUiState.updatePayerFor(next: BillUiState): BillUiState {
+    val nextPayerId = next.payerPerson?.id
+    return next.copy(
+        payerPersonId = nextPayerId ?: next.payerPersonId,
+        paidPersonIds = if (payerPerson?.id == nextPayerId) next.paidPersonIds else emptySet()
+    )
+}
+
 private data class ItemsSnapshot(
     val items: List<BillItem>,
     val label: String
@@ -351,12 +359,12 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             } else {
                 newActive.firstOrNull() ?: state.payerPersonId
             }
-            state.copy(
+            state.updatePayerFor(state.copy(
                 groupMode = mode,
                 activePersonIds = newActive,
                 selectedPersonId = selected,
                 payerPersonId = payer
-            ).recalculated()
+            )).recalculated()
         }
     }
 
@@ -372,10 +380,10 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                     }
                     GroupMode.MULTI_PERSON -> state.activePersonIds + personId
                 }
-                state.copy(
+                state.updatePayerFor(state.copy(
                     activePersonIds = updatedActive,
                     selectedPersonId = personId
-                ).recalculated()
+                )).recalculated()
             }
         }
     }
@@ -400,13 +408,13 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             } else {
                 state.payerPersonId
             }
-            state.copy(
+            state.updatePayerFor(state.copy(
                 activePersonIds = updatedActive,
                 selectedPersonId = newSelected,
                 payerPersonId = newPayer,
                 paidPersonIds = state.paidPersonIds - personId,
                 items = updatedItems
-            ).recalculated()
+            )).recalculated()
         }
     }
 
@@ -429,11 +437,11 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                 GroupMode.MULTI_PERSON -> state.activePersonIds + newPerson.id
             }
 
-            state.copy(
+            state.updatePayerFor(state.copy(
                 favorites = updatedFavorites,
                 activePersonIds = updatedActive,
                 selectedPersonId = newPerson.id
-            ).recalculated()
+            )).recalculated()
         }
         val favorites = _uiState.value.favorites
         persistPreferences { favoritesStore.saveFavorites(favorites) }
@@ -471,14 +479,14 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             val nextSelected = if (state.selectedPersonId in updatedActive) state.selectedPersonId else updatedActive.first()
             val nextPayer = if (state.payerPersonId in updatedActive) state.payerPersonId else updatedActive.first()
 
-            state.copy(
+            state.updatePayerFor(state.copy(
                 favorites = updatedFavorites,
                 activePersonIds = updatedActive,
                 selectedPersonId = nextSelected,
                 payerPersonId = nextPayer,
                 paidPersonIds = state.paidPersonIds - personId,
                 items = updatedItems
-            ).recalculated()
+            )).recalculated()
         }
         val favorites = _uiState.value.favorites
         persistPreferences { favoritesStore.saveFavorites(favorites) }
@@ -728,7 +736,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
 
     fun setPayerPerson(personId: String) {
         _uiState.update { state ->
-            state.copy(payerPersonId = personId)
+            state.updatePayerFor(state.copy(payerPersonId = personId))
         }
     }
 
