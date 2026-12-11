@@ -13,6 +13,7 @@ import com.billsplitter.app.data.ReceiptParser
 import com.billsplitter.app.data.SettingsStore
 import com.billsplitter.app.data.SplitCalculator
 import com.billsplitter.app.data.completeLocalWrite
+import com.billsplitter.app.data.useTemporaryCapture
 import com.billsplitter.app.model.BillItem
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.model.GroupMode
@@ -27,6 +28,7 @@ import com.billsplitter.app.model.SavedBillRecord
 import com.billsplitter.app.model.SplitSummary
 import com.billsplitter.app.model.ThemeMode
 import com.billsplitter.app.model.TipSplitMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -192,18 +194,15 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun scanCapturedFile(file: File, onComplete: () -> Unit) {
-        viewModelScope.launch {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             _uiState.update { it.copy(isScanning = true, scanMessage = null) }
             runCatching {
-                try {
-                    ReceiptOcrScanner.scanFromFile(file)
-                } finally {
-                    withContext(Dispatchers.IO) { file.delete() }
-                }
+                file.useTemporaryCapture(ReceiptOcrScanner::scanFromFile)
             }.onSuccess { result ->
                 applyParsedReceipt(result.parsedReceipt, result.previewBitmap, fallbackTitle = "Scanned Bill")
                 onComplete()
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 _uiState.update {
                     it.copy(
                         isScanning = false,
