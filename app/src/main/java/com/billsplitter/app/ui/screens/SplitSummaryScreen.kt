@@ -933,13 +933,13 @@ private fun PersonBreakdownCard(
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = accent.copy(alpha = 0.14f)
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 ) {
                     Text(
                         text = CurrencyFormat.formatCents(breakdown.totalOwedCents, currencySymbol),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
-                        color = accent,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
