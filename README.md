@@ -8,7 +8,7 @@ BillSplit helps a group split a restaurant bill: photograph or import a receipt,
 2. **Assign:** Choose diners from your favorites. Assign an item to one person, share it evenly or by weight, or split an item by quantity. Edit or add any missed items.
 3. **Split:** Check tax, discounts, service charges, tip, and each person's total. Extra tip defaults to 10% of the discounted item subtotal, or 0% when a service charge is present. Tax and discounts are proportional; service charge and tip can be even or proportional. Proportional calculations reserve a share for items that haven't been assigned. Check the remaining amount before requesting payments.
 
-Save a split to local history, track who paid, or share an image or text through Android's share sheet. Payment links open an external provider; BillSplit does not transfer money or confirm that a payment cleared.
+Save a split to local history and search it by bill title, diner, or item. The settlement card shows how much of the assigned bill still needs to be reimbursed to the payer. Share text or a PNG through Android's share sheet; both include the remaining balance when a bill is only partially assigned. Payment links open an external provider; BillSplit does not transfer money or confirm that a payment cleared.
 
 ## Build and run
 

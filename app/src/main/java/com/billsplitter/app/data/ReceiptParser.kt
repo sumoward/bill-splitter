@@ -283,7 +283,7 @@ object ReceiptParser {
 
         // If percentage wasn't printed on the service charge line, infer it from subtotal/items
         if (serviceChargeCents != null && serviceChargePercent == null) {
-            val base = subtotalCents ?: items.sumOf { it.priceCents }
+            val base = subtotalCents?.toLong() ?: items.sumOf { it.priceCents.toLong() }
             if (base > 0) {
                 serviceChargePercent = ((serviceChargeCents!! * 1000.0) / base).roundToInt() / 10.0
             }

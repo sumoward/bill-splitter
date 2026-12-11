@@ -9,7 +9,7 @@ object PaymentLinks {
 
     fun acceptsHandle(handle: String): Boolean = safeHandle.matches(handle)
 
-    fun build(provider: String, info: PaymentInfo, amountCents: Int, title: String): String? {
+    fun build(provider: String, info: PaymentInfo, amountCents: Long, title: String): String? {
         val handle = when (provider) {
             "venmo" -> info.venmoHandle
             "paypal" -> info.paypalHandle

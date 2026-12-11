@@ -337,6 +337,7 @@ fun BillSplitterApp(
     if (showHistoryDialog) {
         BillHistoryDialog(
             history = uiState.billHistory,
+            isLoading = uiState.isHistoryLoading,
             onLoadRecord = { record ->
                 viewModel.loadBillFromHistory(record)
                 showHistoryDialog = false
@@ -351,7 +352,7 @@ fun BillSplitterApp(
 @Composable
 private fun UnassignedItemsGuardDialog(
     unassignedItems: List<BillItem>,
-    unassignedSubtotalCents: Int,
+    unassignedSubtotalCents: Long,
     currencySymbol: String,
     activePeopleCount: Int,
     onDismiss: () -> Unit,

@@ -11,6 +11,8 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.model.SplitSummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -22,19 +24,20 @@ import java.util.Locale
  */
 object SummaryImageRenderer {
 
-    fun renderAndSavePngUri(
+    suspend fun renderAndSavePngUri(
         context: Context,
         title: String,
         summary: SplitSummary,
         currencySymbol: String,
         payerName: String?,
         paidPersonIds: Set<String>
-    ): Uri {
+    ): Uri = withContext(Dispatchers.IO) {
         val width = 1080
         val pad = 56f
         val headerHeight = 220f
         val personRowHeight = 136f
-        val totalsBlockHeight = 250f
+        val totals = summary.exportTotals()
+        val totalsBlockHeight = 112f + (totals.size - 1) * 38f
         val footerHeight = 72f
 
         val peopleCount = summary.personBreakdowns.size
@@ -174,21 +177,11 @@ object SummaryImageRenderer {
             ty += if (boldBig) 44f else 38f
         }
 
-        drawTotalLine("Items Subtotal", CurrencyFormat.formatCents(summary.billItemsSubtotalCents, currencySymbol))
-        if (summary.discountCents > 0) {
-            drawTotalLine("Discount", "-${CurrencyFormat.formatCents(summary.discountCents, currencySymbol)}")
+        totals.forEachIndexed { index, (label, cents) ->
+            val isGrandTotal = index == totals.lastIndex
+            if (isGrandTotal) ty += 8f
+            drawTotalLine(label, CurrencyFormat.formatCents(cents, currencySymbol), boldBig = isGrandTotal)
         }
-        if (summary.taxCents > 0) {
-            drawTotalLine("Tax", CurrencyFormat.formatCents(summary.taxCents, currencySymbol))
-        }
-        if (summary.serviceChargeCents > 0) {
-            drawTotalLine("Service Charge", CurrencyFormat.formatCents(summary.serviceChargeCents, currencySymbol))
-        }
-        if (summary.additionalTipCents > 0) {
-            drawTotalLine("Tip (${summary.tipPercent.toInt()}%)", CurrencyFormat.formatCents(summary.additionalTipCents, currencySymbol))
-        }
-        ty += 8f
-        drawTotalLine("Grand Total", CurrencyFormat.formatCents(summary.grandTotalCents, currencySymbol), boldBig = true)
 
         // Footer
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -200,11 +193,14 @@ object SummaryImageRenderer {
 
         val dir = File(context.cacheDir, "shared_splits").apply { mkdirs() }
         val file = File(dir, "billsplit_summary_${System.currentTimeMillis()}.png")
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+        try {
+            FileOutputStream(file).use { out ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            bitmap.recycle()
         }
-        bitmap.recycle()
 
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 }

@@ -211,8 +211,30 @@ class SplitCalculatorTest {
     @Test
     fun `distributes a single cent to the greatest weight even when weights exceed an Int`() {
         assertEquals(
-            listOf(0, 1),
-            SplitCalculator.distributeExtra(1, listOf(Int.MAX_VALUE - 1, Int.MAX_VALUE), false)
+            listOf(0L, 1L),
+            SplitCalculator.distributeExtra(1, listOf(Int.MAX_VALUE.toLong() - 1, Int.MAX_VALUE.toLong()), false)
+        )
+    }
+
+    @Test
+    fun `large partial bills reconcile including proportional shares beyond Int range`() {
+        val itemPrice = Int.MAX_VALUE
+        val items = List(10) { index ->
+            BillItem(name = "Item $index", priceCents = itemPrice,
+                assignedPersonIds = if (index < 7) setOf(me.id) else emptySet())
+        }
+        val summary = SplitCalculator.calculate(items, listOf(me, brian), taxCents = itemPrice,
+            tipPercent = 30f, tipSplitMode = TipSplitMode.PROPORTIONAL_TO_ITEMS)
+
+        assertEquals(21_474_836_470L, summary.billItemsSubtotalCents)
+        assertEquals(6_442_450_941L, summary.additionalTipCents)
+        assertEquals(30_064_771_058L, summary.grandTotalCents)
+        assertEquals(21_045_339_741L, summary.totalAssignedOwedCents)
+        assertEquals(9_019_431_317L, summary.remainingOwedCents)
+        assertEquals(
+            listOf("Assigned Total" to 21_045_339_741L, "Remaining to Assign" to 9_019_431_317L,
+                "Grand Total" to 30_064_771_058L),
+            summary.exportTotals().takeLast(3)
         )
     }
 }

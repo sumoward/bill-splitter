@@ -26,11 +26,15 @@ import com.billsplitter.app.model.SavedBillRecord
 import com.billsplitter.app.model.SplitSummary
 import com.billsplitter.app.model.ThemeMode
 import com.billsplitter.app.model.TipSplitMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
@@ -60,6 +64,8 @@ data class BillUiState(
     val paidPersonIds: Set<String> = emptySet(),
     val paymentInfo: PaymentInfo = PaymentInfo(),
     val billHistory: List<SavedBillRecord> = emptyList(),
+    val isInitializing: Boolean = true,
+    val isHistoryLoading: Boolean = true,
     val canUndo: Boolean = false,
     val lastUndoLabel: String? = null,
     val isScanning: Boolean = false,
@@ -67,8 +73,9 @@ data class BillUiState(
     val rawOcrText: String = "",
     val summary: SplitSummary = SplitCalculator.calculate(emptyList(), emptyList())
 ) {
-    val activePeople: List<Person>
-        get() = activePersonIds.mapNotNull { id -> favorites.find { it.id == id } }
+    val activePeople: List<Person> by lazy(LazyThreadSafetyMode.NONE) {
+        activePersonIds.mapNotNull { id -> favorites.find { it.id == id } }
+    }
 
     val selectedPerson: Person?
         get() = favorites.find { it.id == selectedPersonId } ?: activePeople.firstOrNull()
@@ -80,7 +87,7 @@ data class BillUiState(
      * Difference between printed receipt total (pre-extra-tip) and parsed items + tax + service - discount.
      * Null if no printed total was detected or if they match within 1 cent.
      */
-    val receiptTotalDiscrepancyCents: Int?
+    val receiptTotalDiscrepancyCents: Long?
         get() {
             val printed = detectedReceiptTotalCents ?: return null
             if (items.isEmpty()) return null
@@ -103,9 +110,18 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     private val historyStore = BillHistoryStore(application)
 
     private val undoStack = ArrayDeque<ItemsSnapshot>()
+    private val historyMutex = Mutex()
+    private val preferencesMutex = Mutex()
 
-    private val _uiState = MutableStateFlow(initialState())
+    private val _uiState = MutableStateFlow(BillUiState())
     val uiState: StateFlow<BillUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _uiState.value = withContext(Dispatchers.IO) { initialState() }
+            updateHistory(historyStore::loadHistory)
+        }
+    }
 
     private fun initialState(): BillUiState {
         val savedFavorites = favoritesStore.loadFavorites()
@@ -116,10 +132,10 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             activePersonIds = initialActive,
             selectedPersonId = initialActive.firstOrNull() ?: "me",
             payerPersonId = initialActive.firstOrNull() ?: "me",
+            isInitializing = false,
             currencySymbol = settingsStore.loadCurrencySymbol(),
             themeMode = settingsStore.loadThemeMode(),
-            paymentInfo = settingsStore.loadPaymentInfo(),
-            billHistory = historyStore.loadHistory()
+            paymentInfo = settingsStore.loadPaymentInfo()
         )
         return base.recalculated()
     }
@@ -168,7 +184,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                 try {
                     ReceiptOcrScanner.scanFromFile(file)
                 } finally {
-                    file.delete()
+                    withContext(Dispatchers.IO) { file.delete() }
                 }
             }.onSuccess { result ->
                 applyParsedReceipt(result.parsedReceipt, result.previewBitmap, fallbackTitle = "Scanned Bill")
@@ -210,19 +226,19 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
 
         val yStart = (currentBitmap.height * top).toInt().coerceIn(0, currentBitmap.height - 1)
         val cropHeight = (currentBitmap.height * (bottom - top)).toInt().coerceIn(1, currentBitmap.height - yStart)
-        val cropped = Bitmap.createBitmap(currentBitmap, 0, yStart, currentBitmap.width, cropHeight)
-
-        if (!rescanWithOcr) {
-            _uiState.update { it.copy(capturedPhoto = cropped) }
-            return
-        }
-
         viewModelScope.launch {
-            _uiState.update { it.copy(isScanning = true, capturedPhoto = cropped) }
+            if (_uiState.value.isScanning) return@launch
+            _uiState.update { it.copy(isScanning = true) }
             runCatching {
-                ReceiptOcrScanner.scanBitmap(cropped)
-            }.onSuccess { result ->
-                applyParsedReceipt(result.parsedReceipt, cropped, fallbackTitle = _uiState.value.billTitle)
+                val cropped = withContext(Dispatchers.Default) {
+                    Bitmap.createBitmap(currentBitmap, 0, yStart, currentBitmap.width, cropHeight)
+                }
+                if (rescanWithOcr) {
+                    val result = ReceiptOcrScanner.scanBitmap(cropped)
+                    applyParsedReceipt(result.parsedReceipt, cropped, fallbackTitle = _uiState.value.billTitle)
+                } else {
+                    _uiState.update { it.copy(capturedPhoto = cropped, isScanning = false) }
+                }
             }.onFailure {
                 _uiState.update { it.copy(isScanning = false) }
             }
@@ -250,7 +266,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         val symbol = parsed.detectedCurrencySymbol ?: _uiState.value.currencySymbol
 
         if (parsed.detectedCurrencySymbol != null) {
-            settingsStore.saveCurrencySymbol(symbol)
+            persistPreferences { settingsStore.saveCurrencySymbol(symbol) }
         }
 
         val message = when {
@@ -299,12 +315,12 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun setCurrencySymbol(symbol: String) {
-        settingsStore.saveCurrencySymbol(symbol)
+        persistPreferences { settingsStore.saveCurrencySymbol(symbol) }
         _uiState.update { it.copy(currencySymbol = symbol) }
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        settingsStore.saveThemeMode(mode)
+        persistPreferences { settingsStore.saveThemeMode(mode) }
         _uiState.update { it.copy(themeMode = mode) }
     }
 
@@ -347,7 +363,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     fun onPersonChipTapped(personId: String) {
         _uiState.update { state ->
             if (personId in state.activePersonIds) {
-                state.copy(selectedPersonId = personId).recalculated()
+                state.copy(selectedPersonId = personId)
             } else {
                 val updatedActive = when (state.groupMode) {
                     GroupMode.TWO_PERSON -> {
@@ -407,7 +423,6 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                 isFavorite = true
             )
             val updatedFavorites = state.favorites + newPerson
-            favoritesStore.saveFavorites(updatedFavorites)
 
             val updatedActive = when (state.groupMode) {
                 GroupMode.TWO_PERSON -> listOf(state.activePersonIds.firstOrNull() ?: "me", newPerson.id)
@@ -420,6 +435,8 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                 selectedPersonId = newPerson.id
             ).recalculated()
         }
+        val favorites = _uiState.value.favorites
+        persistPreferences { favoritesStore.saveFavorites(favorites) }
     }
 
     fun updateFavoritePerson(personId: String, newName: String, newColorHex: Long) {
@@ -429,9 +446,10 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             val updated = state.favorites.map { p ->
                 if (p.id == personId) p.copy(name = trimmed, colorHex = newColorHex) else p
             }
-            favoritesStore.saveFavorites(updated)
             state.copy(favorites = updated).recalculated()
         }
+        val favorites = _uiState.value.favorites
+        persistPreferences { favoritesStore.saveFavorites(favorites) }
     }
 
     fun deleteFavoritePerson(personId: String) {
@@ -439,7 +457,6 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { state ->
             if (state.favorites.size <= 2) return@update state
             val updatedFavorites = state.favorites.filterNot { it.id == personId }
-            favoritesStore.saveFavorites(updatedFavorites)
 
             var updatedActive = state.activePersonIds.filterNot { it == personId }
             if (updatedActive.size < 2) {
@@ -463,6 +480,8 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
                 items = updatedItems
             ).recalculated()
         }
+        val favorites = _uiState.value.favorites
+        persistPreferences { favoritesStore.saveFavorites(favorites) }
     }
 
     fun setMultiTapShareMode(enabled: Boolean) {
@@ -679,7 +698,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
 
     fun setTipPercent(percent: Float) {
         _uiState.update { state ->
-            state.copy(tipPercent = percent.coerceIn(0f, 30f)).recalculated()
+            state.copy(tipPercent = percent.coerceIn(0f, SplitCalculator.MAX_TIP_PERCENT)).recalculated()
         }
     }
 
@@ -725,13 +744,21 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun savePaymentInfo(info: PaymentInfo) {
-        settingsStore.savePaymentInfo(info)
-        _uiState.update { it.copy(paymentInfo = settingsStore.loadPaymentInfo()) }
+        _uiState.update { it.copy(paymentInfo = settingsStore.normalizePaymentInfo(info)) }
+        persistPreferences { settingsStore.savePaymentInfo(info) }
     }
 
-    fun saveCurrentBillToHistory(): Boolean {
+    private fun persistPreferences(write: () -> Unit) {
+        viewModelScope.launch {
+            preferencesMutex.withLock {
+                withContext(Dispatchers.IO) { write() }
+            }
+        }
+    }
+
+    fun saveCurrentBillToHistory(onSaved: () -> Unit) {
         val state = _uiState.value
-        if (state.items.isEmpty()) return false
+        if (state.items.isEmpty()) return
         val record = SavedBillRecord(
             id = state.currentBillId,
             title = state.billTitle.ifBlank { "Saved Bill" },
@@ -748,9 +775,7 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
             payerPersonId = state.payerPersonId,
             paidPersonIds = state.paidPersonIds
         )
-        val updated = historyStore.saveRecord(record)
-        _uiState.update { it.copy(billHistory = updated) }
-        return true
+        updateHistory({ historyStore.saveRecord(record) }, onSaved)
     }
 
     fun loadBillFromHistory(record: SavedBillRecord) {
@@ -792,8 +817,17 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun deleteBillFromHistory(recordId: String) {
-        val updated = historyStore.deleteRecord(recordId)
-        _uiState.update { it.copy(billHistory = updated) }
+        updateHistory({ historyStore.deleteRecord(recordId) })
+    }
+
+    private fun updateHistory(readOrWrite: () -> List<SavedBillRecord>, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            historyMutex.withLock {
+                val updated = withContext(Dispatchers.IO) { readOrWrite() }
+                _uiState.update { it.copy(billHistory = updated, isHistoryLoading = false) }
+            }
+            onComplete()
+        }
     }
 
     fun buildPersonPaymentRequestText(breakdown: PersonBreakdown): String {

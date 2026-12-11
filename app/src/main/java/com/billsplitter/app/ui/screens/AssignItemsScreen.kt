@@ -938,7 +938,7 @@ fun AssignItemsScreen(
 @Composable
 private fun ActivePersonPill(
     person: Person,
-    subtotalCents: Int,
+    subtotalCents: Long,
     currencySymbol: String,
     selected: Boolean,
     canRemove: Boolean,
