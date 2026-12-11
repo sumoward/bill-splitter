@@ -12,6 +12,7 @@ import com.billsplitter.app.data.ReceiptOcrScanner
 import com.billsplitter.app.data.ReceiptParser
 import com.billsplitter.app.data.SettingsStore
 import com.billsplitter.app.data.SplitCalculator
+import com.billsplitter.app.data.completeLocalWrite
 import com.billsplitter.app.model.BillItem
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.model.GroupMode
@@ -26,7 +27,9 @@ import com.billsplitter.app.model.SavedBillRecord
 import com.billsplitter.app.model.SplitSummary
 import com.billsplitter.app.model.ThemeMode
 import com.billsplitter.app.model.TipSplitMode
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -118,16 +121,19 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     private val historyStore = BillHistoryStore(application)
 
     private val undoStack = ArrayDeque<ItemsSnapshot>()
-    private val historyMutex = Mutex()
-    private val preferencesMutex = Mutex()
 
     private val _uiState = MutableStateFlow(BillUiState())
     val uiState: StateFlow<BillUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            _uiState.value = withContext(Dispatchers.IO) { initialState() }
-            updateHistory(historyStore::loadHistory)
+            _uiState.value = preferencesMutex.withLock {
+                withContext(Dispatchers.IO) { initialState() }
+            }
+            historyMutex.withLock {
+                val history = withContext(Dispatchers.IO) { historyStore.loadHistory() }
+                _uiState.update { it.copy(billHistory = history, isHistoryLoading = false) }
+            }
         }
     }
 
@@ -757,10 +763,8 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun persistPreferences(write: () -> Unit) {
-        viewModelScope.launch {
-            preferencesMutex.withLock {
-                withContext(Dispatchers.IO) { write() }
-            }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            preferencesMutex.completeLocalWrite(write)
         }
     }
 
@@ -828,12 +832,11 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         updateHistory({ historyStore.deleteRecord(recordId) })
     }
 
-    private fun updateHistory(readOrWrite: () -> List<SavedBillRecord>, onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            historyMutex.withLock {
-                val updated = withContext(Dispatchers.IO) { readOrWrite() }
-                _uiState.update { it.copy(billHistory = updated, isHistoryLoading = false) }
-            }
+    private fun updateHistory(write: () -> List<SavedBillRecord>, onComplete: () -> Unit = {}) {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val updated = historyMutex.completeLocalWrite(write)
+            ensureActive()
+            _uiState.update { it.copy(billHistory = updated, isHistoryLoading = false) }
             onComplete()
         }
     }
@@ -960,6 +963,8 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
     }
 
     companion object {
+        private val historyMutex = Mutex()
+        private val preferencesMutex = Mutex()
         private const val MAX_UNDO_STEPS = 20
     }
 }
