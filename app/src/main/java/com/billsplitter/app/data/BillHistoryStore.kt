@@ -149,7 +149,7 @@ class BillHistoryStore(context: Context) {
             title = obj.optString("title", "Saved Bill"),
             savedAtMillis = obj.optLong("savedAtMillis", System.currentTimeMillis()),
             currencySymbol = obj.optString("currencySymbol", "$"),
-            grandTotalCents = obj.optInt("grandTotalCents", 0),
+            grandTotalCents = obj.optLong("grandTotalCents", 0),
             items = items,
             activePeople = people,
             taxCents = obj.optInt("taxCents", 0),

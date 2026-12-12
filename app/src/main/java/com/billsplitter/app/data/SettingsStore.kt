@@ -34,13 +34,21 @@ class SettingsStore(context: Context) {
     )
 
     fun savePaymentInfo(info: PaymentInfo) {
+        val normalized = normalizePaymentInfo(info)
         prefs.edit()
-            .putString(KEY_VENMO, info.venmoHandle.trim().removePrefix("@"))
-            .putString(KEY_PAYPAL, info.paypalHandle.trim().removePrefix("@"))
-            .putString(KEY_CASHAPP, info.cashAppHandle.trim().removePrefix("$"))
-            .putString(KEY_BANK_NOTE, info.bankNote.trim())
+            .putString(KEY_VENMO, normalized.venmoHandle)
+            .putString(KEY_PAYPAL, normalized.paypalHandle)
+            .putString(KEY_CASHAPP, normalized.cashAppHandle)
+            .putString(KEY_BANK_NOTE, normalized.bankNote)
             .apply()
     }
+
+    fun normalizePaymentInfo(info: PaymentInfo): PaymentInfo = PaymentInfo(
+        venmoHandle = info.venmoHandle.trim().removePrefix("@"),
+        paypalHandle = info.paypalHandle.trim().removePrefix("@"),
+        cashAppHandle = info.cashAppHandle.trim().removePrefix("$"),
+        bankNote = info.bankNote.trim()
+    )
 
     companion object {
         private const val PREFS_NAME = "billsplitter_settings_v1"

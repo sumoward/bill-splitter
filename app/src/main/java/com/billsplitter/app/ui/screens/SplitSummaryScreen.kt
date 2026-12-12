@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,6 +50,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -65,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,13 +81,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.billsplitter.app.data.PaymentLinks
+import com.billsplitter.app.data.Settlement
 import com.billsplitter.app.data.SummaryImageRenderer
+import com.billsplitter.app.data.settlement
 import com.billsplitter.app.model.CurrencyFormat
 import com.billsplitter.app.model.PaymentInfo
 import com.billsplitter.app.model.PersonBreakdown
 import com.billsplitter.app.model.TipSplitMode
 import com.billsplitter.app.ui.BillUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -104,7 +111,7 @@ fun SplitSummaryScreen(
     onSplitUnassignedEvenly: () -> Unit,
     onSetPayerPerson: (String) -> Unit,
     onTogglePersonPaid: (String) -> Unit,
-    onSaveBillToHistory: () -> Boolean,
+    onSaveBillToHistory: (() -> Unit) -> Unit,
     onOpenSettings: () -> Unit,
     onGoToAssign: () -> Unit,
     buildShareText: () -> String,
@@ -113,6 +120,7 @@ fun SplitSummaryScreen(
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val sym = uiState.currencySymbol
 
     var showServiceChargeDialog by remember { mutableStateOf(false) }
@@ -121,6 +129,8 @@ fun SplitSummaryScreen(
     var requestBreakdown by remember { mutableStateOf<PersonBreakdown?>(null) }
     var copiedFeedback by remember { mutableStateOf(false) }
     var savedFeedback by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var isSharingCard by remember { mutableStateOf(false) }
 
     LaunchedEffect(copiedFeedback) {
         if (copiedFeedback) {
@@ -136,7 +146,11 @@ fun SplitSummaryScreen(
     }
 
     val summary = uiState.summary
-    val tipPresets = listOf(0f, 10f, 12.5f, 15f, 20f)
+    val tipPresets = remember { listOf(0f, 10f, 12.5f, 15f, 20f) }
+    val payer = uiState.payerPerson
+    val settlement = remember(summary, payer?.id, uiState.paidPersonIds) {
+        summary.settlement(payer?.id.orEmpty(), uiState.paidPersonIds)
+    }
     val allUnassigned = uiState.items.isNotEmpty() && summary.unassignedItems.size == uiState.items.size
 
     LazyColumn(
@@ -144,6 +158,25 @@ fun SplitSummaryScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (uiState.items.isNotEmpty()) {
+            item(key = "settlement") {
+                SettlementCard(settlement, sym, payer?.name)
+            }
+        } else {
+            item(key = "empty-split") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Nothing to split yet", style = MaterialTheme.typography.titleLarge)
+                        Text("Add items or load a receipt to start calculating shares.")
+                        TextButton(onClick = onGoToAssign) { Text("Go to Assign") }
+                    }
+                }
+            }
+        }
         // 1. Explicit Unassigned Items Resolution Card (safety net if user bypassed guard)
         if (summary.unassignedItems.isNotEmpty()) {
             item {
@@ -552,14 +585,14 @@ fun SplitSummaryScreen(
 
         // 5. Per-Person Breakdown Cards (with Paid ✓ toggle & 1-Tap Request)
         items(summary.personBreakdowns, key = { it.person.id }) { breakdown ->
-            val isPayer = breakdown.person.id == uiState.payerPersonId
+            val isPayer = breakdown.person.id == payer?.id
             val isPaid = breakdown.person.id in uiState.paidPersonIds
             PersonBreakdownCard(
                 breakdown = breakdown,
                 currencySymbol = sym,
                 isPayer = isPayer,
                 isPaid = isPaid,
-                payerName = uiState.payerPerson?.name,
+                payerName = payer?.name,
                 onTogglePaid = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onTogglePersonPaid(breakdown.person.id)
@@ -577,12 +610,14 @@ fun SplitSummaryScreen(
                 ) {
                     FilledTonalButton(
                         onClick = {
-                            if (onSaveBillToHistory()) {
+                            isSaving = true
+                            onSaveBillToHistory {
+                                isSaving = false
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 savedFeedback = true
                             }
                         },
-                        enabled = uiState.items.isNotEmpty(),
+                        enabled = uiState.items.isNotEmpty() && !isSaving,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp),
@@ -594,30 +629,43 @@ fun SplitSummaryScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (savedFeedback) "Saved ✓" else "Save Bill", maxLines = 1, softWrap = false)
+                        Text(when {
+                            isSaving -> "Saving…"
+                            savedFeedback -> "Saved ✓"
+                            else -> "Save Bill"
+                        }, maxLines = 1)
                     }
 
                     FilledTonalButton(
                         onClick = {
-                            runCatching {
-                                val uri = SummaryImageRenderer.renderAndSavePngUri(
-                                    context = context,
-                                    title = uiState.billTitle,
-                                    summary = summary,
-                                    currencySymbol = sym,
-                                    payerName = uiState.payerPerson?.name,
-                                    paidPersonIds = uiState.paidPersonIds
-                                )
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "image/png"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "BillSplit — ${uiState.billTitle}")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            isSharingCard = true
+                            scope.launch {
+                                try {
+                                    val uri = SummaryImageRenderer.renderAndSavePngUri(
+                                        context = context,
+                                        title = uiState.billTitle,
+                                        summary = summary,
+                                        currencySymbol = sym,
+                                        payerName = payer?.name,
+                                        paidPersonIds = uiState.paidPersonIds
+                                    )
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "image/png"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "BillSplit — ${uiState.billTitle}")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Summary Card"))
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "Could not share the summary card.", Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    isSharingCard = false
                                 }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share Summary Card"))
                             }
                         },
-                        enabled = uiState.items.isNotEmpty(),
+                        enabled = uiState.items.isNotEmpty() && !isSharingCard,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp),
@@ -625,7 +673,7 @@ fun SplitSummaryScreen(
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Share Card", maxLines = 1, softWrap = false)
+                        Text(if (isSharingCard) "Preparing…" else "Share Card", maxLines = 1)
                     }
                 }
 
@@ -751,6 +799,44 @@ fun SplitSummaryScreen(
 }
 
 @Composable
+private fun SettlementCard(settlement: Settlement, currencySymbol: String, payerName: String?) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Settlement", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (settlement.owingCount == 0) {
+                Text("No reimbursements for the current assignments.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text(
+                    CurrencyFormat.formatCents(settlement.outstandingCents, currencySymbol),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (settlement.outstandingCents == 0L) "All assigned reimbursements marked paid"
+                    else if (payerName != null) "Still owed to $payerName"
+                    else "Still owed",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                LinearProgressIndicator(
+                    progress = { settlement.paidCount.toFloat() / settlement.owingCount },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "${settlement.paidCount} of ${settlement.owingCount} marked paid · " +
+                        "${CurrencyFormat.formatCents(settlement.paidCents, currencySymbol)} in marked shares",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChargeActionChip(
     label: String,
     active: Boolean,
@@ -847,13 +933,13 @@ private fun PersonBreakdownCard(
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = accent.copy(alpha = 0.14f)
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 ) {
                     Text(
                         text = CurrencyFormat.formatCents(breakdown.totalOwedCents, currencySymbol),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
-                        color = accent,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
@@ -1031,13 +1117,14 @@ private fun AmountEditDialog(
     fieldLabel: String,
     currentCents: Int,
     percentPresets: List<Int>?,
-    baseSubtotalCents: Int,
+    baseSubtotalCents: Long,
     onDismiss: () -> Unit,
     onSave: (Int) -> Unit
 ) {
     var text by remember {
         mutableStateOf(if (currentCents > 0) CurrencyFormat.decimalCents(currentCents) else "")
     }
+    val cents = remember(text) { if (text.isBlank()) 0 else CurrencyFormat.parseCents(text) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1053,6 +1140,10 @@ private fun AmountEditDialog(
                     value = text,
                     onValueChange = { text = it },
                     label = { Text(fieldLabel) },
+                    isError = cents == null,
+                    supportingText = if (cents == null) {
+                        { Text("Enter an amount from 0 to 21474836.47.") }
+                    } else null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
@@ -1066,7 +1157,9 @@ private fun AmountEditDialog(
                             FilterChip(
                                 selected = false,
                                 onClick = {
-                                    val calc = ((baseSubtotalCents.toLong() * pct + 50) / 100).toInt()
+                                    val calc = baseSubtotalCents.toBigDecimal()
+                                        .multiply(pct.toBigDecimal()).movePointLeft(2)
+                                        .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
                                     text = CurrencyFormat.decimalCents(calc)
                                 },
                                 label = { Text("$pct% off") }
@@ -1077,7 +1170,6 @@ private fun AmountEditDialog(
             }
         },
         confirmButton = {
-            val cents = if (text.isBlank()) 0 else CurrencyFormat.parseCents(text)
             Button(onClick = { cents?.let(onSave) }, enabled = cents != null) {
                 Text("Apply")
             }

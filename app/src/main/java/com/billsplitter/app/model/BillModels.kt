@@ -73,7 +73,7 @@ data class SavedBillRecord(
     val title: String,
     val savedAtMillis: Long = System.currentTimeMillis(),
     val currencySymbol: String = "$",
-    val grandTotalCents: Int,
+    val grandTotalCents: Long,
     val items: List<BillItem>,
     val activePeople: List<Person>,
     val taxCents: Int = 0,
@@ -120,29 +120,29 @@ data class AssignedItemShare(
 data class PersonBreakdown(
     val person: Person,
     val assignedItems: List<AssignedItemShare>,
-    val itemsSubtotalCents: Int,
+    val itemsSubtotalCents: Long,
     val discountShareCents: Int = 0,
     val taxShareCents: Int,
     val serviceChargeShareCents: Int,
-    val tipShareCents: Int,
-    val totalOwedCents: Int
+    val tipShareCents: Long,
+    val totalOwedCents: Long
 )
 
 data class SplitSummary(
     val personBreakdowns: List<PersonBreakdown>,
     val unassignedItems: List<BillItem>,
-    val unassignedSubtotalCents: Int,
-    val billItemsSubtotalCents: Int,
+    val unassignedSubtotalCents: Long,
+    val billItemsSubtotalCents: Long,
     val discountCents: Int = 0,
     val taxCents: Int,
     val serviceChargeCents: Int,
-    val additionalTipCents: Int,
+    val additionalTipCents: Long,
     val tipPercent: Float,
-    val grandTotalCents: Int
+    val grandTotalCents: Long
 ) {
-    val totalAssignedOwedCents: Int
+    val totalAssignedOwedCents: Long
         get() = personBreakdowns.sumOf { it.totalOwedCents }
-    val remainingOwedCents: Int
+    val remainingOwedCents: Long
         get() = grandTotalCents - totalAssignedOwedCents
 }
 
@@ -180,15 +180,17 @@ object CurrencyFormat {
         }.getOrNull()
     }
 
-    fun decimalCents(cents: Int): String = cents.toBigDecimal().movePointLeft(2).toPlainString()
+    fun decimalCents(cents: Int): String = decimalCents(cents.toLong())
 
-    fun formatCents(cents: Int, symbol: String = "$"): String {
-        val negative = cents < 0
-        val absCents = kotlin.math.abs(cents)
-        val dollars = absCents / 100
-        val rem = absCents % 100
-        val prefix = if (negative) "-$symbol" else symbol
-        return "$prefix$dollars.${rem.toString().padStart(2, '0')}"
+    fun decimalCents(cents: Long): String = cents.toBigDecimal().movePointLeft(2).toPlainString()
+
+    fun formatCents(cents: Int, symbol: String = "$"): String = formatCents(cents.toLong(), symbol)
+
+    fun formatCents(cents: Long, symbol: String = "$"): String {
+        val units = kotlin.math.abs(cents / 100)
+        val rem = kotlin.math.abs(cents % 100)
+        val prefix = if (cents < 0) "-$symbol" else symbol
+        return "$prefix$units.${rem.toString().padStart(2, '0')}"
     }
 }
 

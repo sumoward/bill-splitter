@@ -12,9 +12,17 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
+
+internal suspend fun <T> File.useTemporaryCapture(scan: suspend (File) -> T): T =
+    try {
+        scan(this)
+    } finally {
+        withContext(Dispatchers.IO + NonCancellable) { delete() }
+    }
 
 data class ScanResult(
     val parsedReceipt: ParsedReceipt,

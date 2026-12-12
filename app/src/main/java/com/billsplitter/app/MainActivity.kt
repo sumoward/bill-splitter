@@ -7,9 +7,17 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.billsplitter.app.model.ThemeMode
 import com.billsplitter.app.ui.BillSplitterApp
@@ -22,15 +30,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val vm: BillSplitterViewModel = viewModel()
-            val uiState by vm.uiState.collectAsState()
+            val uiState = vm.uiState.collectAsState()
+            val themeMode by remember(uiState) { derivedStateOf { uiState.value.themeMode } }
+            val isInitializing by remember(uiState) { derivedStateOf { uiState.value.isInitializing } }
             val systemDark = isSystemInDarkTheme()
-            val isDark = when (uiState.themeMode) {
+            val isDark = when (themeMode) {
                 ThemeMode.SYSTEM -> systemDark
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
 
-            SideEffect {
+            LaunchedEffect(isDark) {
                 val barStyle = if (isDark) {
                     SystemBarStyle.dark(Color.TRANSPARENT)
                 } else {
@@ -39,8 +49,16 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
-            BillSplitterTheme(themeMode = uiState.themeMode) {
-                BillSplitterApp(viewModel = vm)
+            BillSplitterTheme(themeMode = themeMode) {
+                if (isInitializing) {
+                    Surface {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                } else {
+                    BillSplitterApp(viewModel = vm)
+                }
             }
         }
     }

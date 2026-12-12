@@ -2,6 +2,8 @@ package com.billsplitter.app.data
 
 import com.billsplitter.app.model.OcrLineBox
 import com.billsplitter.app.model.SampleReceipts
+import com.billsplitter.app.ui.BillUiState
+import com.billsplitter.app.ui.withParsedReceipt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,6 +11,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReceiptParserTest {
+
+    @Test
+    fun `demo applies its group before calculating the new receipt while imports keep their group`() {
+        val demo = SampleReceipts.all.first()
+        val parsed = ReceiptParser.parseRawText(demo.rawText)
+        val existing = BillUiState(isScanning = true, paidPersonIds = setOf("brian"))
+
+        val loaded = existing.withParsedReceipt(parsed, null, demo.title, demo.suggestedGroupMode)
+        assertEquals(demo.suggestedGroupMode, loaded.groupMode)
+        assertEquals(4, loaded.summary.personBreakdowns.size)
+        assertEquals(14245L, loaded.summary.grandTotalCents)
+        assertEquals(emptySet<String>(), loaded.paidPersonIds)
+        assertFalse(loaded.isScanning)
+
+        val imported = existing.withParsedReceipt(parsed, null, "Imported Bill")
+        assertEquals(existing.activePersonIds, imported.activePersonIds)
+        assertEquals(2, imported.summary.personBreakdowns.size)
+        assertEquals(loaded.summary.grandTotalCents, imported.summary.grandTotalCents)
+    }
 
     @Test
     fun `parses casual dinner bill without service charge`() {
