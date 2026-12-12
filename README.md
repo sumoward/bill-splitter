@@ -1,5 +1,9 @@
 # BillSplit for Android
 
+[![Android checks](https://github.com/sumoward/bill-splitter/actions/workflows/android.yml/badge.svg)](https://github.com/sumoward/bill-splitter/actions/workflows/android.yml)
+[![Wiki](https://img.shields.io/badge/Docs-Wiki-2b6777.svg)](https://github.com/sumoward/bill-splitter/wiki)
+[![Learning Lab](https://img.shields.io/badge/Lab-sumoward.github.io-1f7a4c.svg)](https://sumoward.github.io)
+
 BillSplit helps a group split a restaurant bill: photograph or import a receipt, check the recognized items, assign them to diners, then review and share the split. You can also enter items manually or try a built-in demo without a camera.
 
 ## How it works
@@ -35,3 +39,10 @@ To smoke-test on Android, load a demo bill, assign items to two diners, compare 
 ## Privacy
 
 Favorites, settings, payment information, and up to 30 saved bills are stored in app-private preferences, excluded from Android backup and transfer. Imported images are read through Android's photo picker. New camera captures are temporary, and the original capture file is removed after scanning. Shared PNGs are created in the app cache and exposed to the chosen share target through a read-only content URI.
+
+## Documentation
+
+- **[GitHub Wiki](https://github.com/sumoward/bill-splitter/wiki)** — Setup guide, architecture overview, and usage FAQ
+- **[Architecture](docs/ARCHITECTURE.md)** — OCR/split pipeline diagram and module breakdown
+- **[Privacy Policy](PRIVACY.md)** — Detailed local-only data and permissions policy
+- **[Changelog](CHANGELOG.md)** — Version history and documentation updates
