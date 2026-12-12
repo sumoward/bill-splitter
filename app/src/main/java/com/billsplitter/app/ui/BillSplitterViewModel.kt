@@ -300,8 +300,6 @@ class BillSplitterViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-}
-
     fun setBillTitle(title: String) {
         val cleaned = title.trim()
         if (cleaned.isNotEmpty()) {
