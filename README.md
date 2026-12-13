@@ -1,5 +1,9 @@
 # BillSplit for Android
 
+[![Android checks](https://github.com/sumoward/bill-splitter/actions/workflows/android.yml/badge.svg)](https://github.com/sumoward/bill-splitter/actions/workflows/android.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-1f7a4c.svg)](LICENSE)
+[![Kotlin + Compose](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-7f52ff.svg)](build.gradle.kts)
+
 BillSplit helps a group split a restaurant bill: photograph or import a receipt, check the recognized items, assign them to diners, then review and share the split. You can also enter items manually or try a built-in demo without a camera.
 
 ## How it works
